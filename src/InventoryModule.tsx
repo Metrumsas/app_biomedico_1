@@ -45,6 +45,18 @@ import { calcularProximoMantenimiento } from './lib/metrology-engine'
 import { errorMessage } from './lib/portal-api'
 import type { Profile } from './lib/portal-api'
 
+function generarCodigoInternoUnico(existentes: DataRow[]): string {
+  const used = new Set(existentes.map(r => text(r, 'codigo_interno').toUpperCase()))
+  const year = new Date().getFullYear()
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const seq = String(existentes.length + 1 + attempt).padStart(4, '0')
+    const hash = Math.random().toString(36).slice(2, 6).toUpperCase()
+    const candidate = `GF-${year}-${seq}-${hash}`
+    if (!used.has(candidate)) return candidate
+  }
+  return `GF-${year}-${Date.now().toString(36).toUpperCase()}`
+}
+
 export default function InventoryModule({
   data,
   user,
@@ -67,6 +79,9 @@ export default function InventoryModule({
   const [selectedStatus, setSelectedStatus] = useState<string>('Todos')
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<DataRow | null>(null)
+  const [generatedCode, setGeneratedCode] = useState<string>('')
+  const [fotoEquipoFile, setFotoEquipoFile] = useState<File | null>(null)
+  const [fotoPreviewUrl, setFotoPreviewUrl] = useState<string>('')
   const [detailEquipo, setDetailEquipo] = useState<DataRow | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -103,12 +118,18 @@ export default function InventoryModule({
 
   function openNew() {
     setEditing(null)
+    setGeneratedCode(generarCodigoInternoUnico(data.inventario.rows))
+    setFotoEquipoFile(null)
+    setFotoPreviewUrl('')
     setError('')
     setModalOpen(true)
   }
 
   function openEdit(eq: DataRow) {
     setEditing(eq)
+    setGeneratedCode(text(eq, 'codigo_interno') || generarCodigoInternoUnico(data.inventario.rows))
+    setFotoEquipoFile(null)
+    setFotoPreviewUrl(text(eq, 'imagen_url'))
     setError('')
     setModalOpen(true)
   }
@@ -119,10 +140,11 @@ export default function InventoryModule({
     setBusy(true)
     setError('')
     try {
-      const nextNum = data.inventario.rows.length + 1
-      const codigoInventario = String(form.get('codigo_inventario') ?? '').trim() || `EB-${nextNum}`
       const codigoInterno =
-        String(form.get('codigo_interno') ?? '').trim() || `${nextNum}A9022026`
+        editing && text(editing, 'codigo_interno')
+          ? text(editing, 'codigo_interno')
+          : generatedCode || generarCodigoInternoUnico(data.inventario.rows)
+      const codigoInventario = String(form.get('codigo_inventario') ?? '').trim() || 'No registra'
       const frecuencia = String(form.get('frecuencia_mantenimiento') ?? 'Cuatrimestral').trim()
       const ultimoMant = String(form.get('ultimo_mantenimiento') ?? '').trim()
       const proximoMant =
@@ -133,6 +155,11 @@ export default function InventoryModule({
       const statusInv =
         proximoMant && proximoMant < today ? 'Red' : String(form.get('status_inventario') ?? 'Green')
 
+      let imagenUrl = editing ? text(editing, 'imagen_url') : ''
+      if (fotoEquipoFile) {
+        imagenUrl = await uploadBiomedicoFile(`equipos_fotos/${codigoInterno}`, fotoEquipoFile)
+      }
+
       const payload: DataRow = {
         codigo_interno: codigoInterno,
         codigo_inventario: codigoInventario,
@@ -142,7 +169,7 @@ export default function InventoryModule({
         serie: String(form.get('serie') ?? 'No registra').trim(),
         nivel_riesgo: String(form.get('nivel_riesgo') ?? 'I').trim(),
         registro_invima: String(form.get('registro_invima') ?? 'No aplica').trim(),
-        sede: String(form.get('sede') ?? 'Principal').trim(),
+        sede: String(form.get('sede') ?? '').trim(),
         servicio: String(form.get('servicio') ?? 'CONSULTORIO 1').trim(),
         localizacion: String(form.get('localizacion') ?? '').trim(),
         accesorios: String(form.get('accesorios') ?? '').trim(),
@@ -160,6 +187,7 @@ export default function InventoryModule({
         proximo_mantenimiento: proximoMant || null,
         status_inventario: statusInv,
         estado_funcionamiento: String(form.get('estado_funcionamiento') ?? 'Normal funcionamiento').trim(),
+        imagen_url: imagenUrl || null,
         qr_code: codigoInterno,
         creado_por_correo: user.correo,
       }
@@ -391,13 +419,33 @@ export default function InventoryModule({
                       </span>
                     </td>
                     <td>
-                      <strong>{text(eq, 'codigo_inventario')}</strong>
-                      <div style={{ fontSize: 11, color: '#64748b' }}>{eqCode}</div>
+                      <strong style={{ color: '#007DFC' }}>{eqCode}</strong>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        Inv: {text(eq, 'codigo_inventario') || 'No registra'}
+                      </div>
                     </td>
                     <td>
-                      <strong>{text(eq, 'nombre')}</strong>
-                      <div style={{ fontSize: 11, color: '#64748b' }}>
-                        {text(eq, 'frecuencia_mantenimiento')} · Cal: {text(eq, 'frecuencia_calibracion')}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        {text(eq, 'imagen_url') && (
+                          <img
+                            src={text(eq, 'imagen_url')}
+                            alt={text(eq, 'nombre')}
+                            style={{
+                              width: 36,
+                              height: 36,
+                              borderRadius: 8,
+                              objectFit: 'cover',
+                              border: '1px solid #e2e8f0',
+                              flexShrink: 0,
+                            }}
+                          />
+                        )}
+                        <div>
+                          <strong>{text(eq, 'nombre')}</strong>
+                          <div style={{ fontSize: 11, color: '#64748b' }}>
+                            {text(eq, 'frecuencia_mantenimiento')} · Cal: {text(eq, 'frecuencia_calibracion')}
+                          </div>
+                        </div>
                       </div>
                     </td>
                     <td>
@@ -523,80 +571,238 @@ export default function InventoryModule({
         />
       )}
 
-      {/* Modal de Creación / Edición de Equipo */}
+      {/* Modal de Creación / Edición de Equipo con Código Único Automático, QR desde el inicio y Foto del Equipo */}
       {modalOpen && (
         <div className="record-dialog-backdrop" role="dialog" aria-modal="true">
-          <div className="record-dialog" style={{ maxWidth: 840, width: '95%' }}>
+          <div className="record-dialog" style={{ maxWidth: 920, width: '96%' }}>
             <header className="record-dialog-header">
               <div>
                 <h2>{editing ? `Editar Equipo · ${text(editing, 'nombre')}` : 'Registrar Nuevo Equipo Biomédico'}</h2>
-                <p>Completa la ficha técnica, ubicación, frecuencias y generalidades para su Hoja de Vida.</p>
+                <p>
+                  El sistema asigna automáticamente el Código Interno Único e Irrepetible y su etiqueta QR oficial.
+                </p>
               </div>
               <button type="button" className="icon-button" onClick={() => setModalOpen(false)}>
                 <X size={18} />
               </button>
             </header>
-            <form onSubmit={handleSaveEquipo} className="record-dialog-body" style={{ maxHeight: '78vh', overflowY: 'auto' }}>
+
+            <form
+              onSubmit={handleSaveEquipo}
+              className="record-dialog-body"
+              style={{ maxHeight: '80vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}
+            >
               {error && <div className="portal-error">{error}</div>}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
-                <label className="form-field">
-                  <span>Código Inventario (Ej. EB-1) *</span>
-                  <input
-                    name="codigo_inventario"
-                    defaultValue={text(editing, 'codigo_inventario') || `EB-${data.inventario.rows.length + 1}`}
-                    required
-                  />
-                </label>
-                <label className="form-field">
-                  <span>Código Interno / QR *</span>
-                  <input
-                    name="codigo_interno"
-                    defaultValue={text(editing, 'codigo_interno') || `${data.inventario.rows.length + 1}A9022026`}
-                    required
-                  />
-                </label>
-                <label className="form-field">
-                  <span>Nivel de Riesgo INVIMA *</span>
-                  <select name="nivel_riesgo" defaultValue={text(editing, 'nivel_riesgo') || 'I'}>
-                    {NIVELES_RIESGO.map(r => (
-                      <option key={r} value={r}>
-                        Clase {r}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="form-field" style={{ gridColumn: 'span 2' }}>
-                  <span>Nombre del Equipo Biomédico *</span>
-                  <input
-                    name="nombre"
-                    list="catalogo-nombres-eq"
-                    defaultValue={text(editing, 'nombre')}
-                    placeholder="Ej. MONITOR DE SIGNOS VITALES"
-                    required
-                  />
-                  <datalist id="catalogo-nombres-eq">
-                    {NOMBRES_EQUIPOS_CATALOGO.map(n => (
-                      <option key={n} value={n} />
-                    ))}
-                  </datalist>
-                </label>
-                <label className="form-field">
-                  <span>Registro Sanitario INVIMA</span>
-                  <input name="registro_invima" defaultValue={text(editing, 'registro_invima') || 'No aplica'} />
-                </label>
-                <label className="form-field">
+
+              {/* BLOQUE 1: Identificación Automática QR + Foto del Equipo + Nombre, Riesgo e INVIMA */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1.5fr 210px 145px',
+                  gap: 14,
+                  padding: 16,
+                  borderRadius: 14,
+                  background: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
+                  alignItems: 'stretch',
+                }}
+              >
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Código Único de Identificación / QR (Automático) *</span>
+                    <input
+                      name="codigo_interno"
+                      value={generatedCode}
+                      readOnly
+                      style={{
+                        background: '#EBFEFF',
+                        color: '#007DFC',
+                        fontWeight: 800,
+                        borderColor: '#13D3F7',
+                        letterSpacing: '0.03em',
+                      }}
+                    />
+                  </label>
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Nivel de Riesgo INVIMA *</span>
+                    <select name="nivel_riesgo" defaultValue={text(editing, 'nivel_riesgo') || 'I'}>
+                      {NIVELES_RIESGO.map(r => (
+                        <option key={r} value={r}>
+                          Clase {r}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="form-field" style={{ gridColumn: 'span 2', margin: 0 }}>
+                    <span>Nombre del Equipo Biomédico *</span>
+                    <input
+                      name="nombre"
+                      list="catalogo-nombres-eq"
+                      defaultValue={text(editing, 'nombre')}
+                      placeholder="Ej. MONITOR DE SIGNOS VITALES"
+                      required
+                    />
+                    <datalist id="catalogo-nombres-eq">
+                      {NOMBRES_EQUIPOS_CATALOGO.map(n => (
+                        <option key={n} value={n} />
+                      ))}
+                    </datalist>
+                  </label>
+
+                  <label className="form-field" style={{ gridColumn: 'span 2', margin: 0 }}>
+                    <span>Registro Sanitario INVIMA</span>
+                    <input
+                      name="registro_invima"
+                      defaultValue={text(editing, 'registro_invima') || 'No aplica'}
+                      placeholder="Ej. 2020DM-0022086 o No aplica"
+                    />
+                  </label>
+                </div>
+
+                {/* Fotografía del Equipo */}
+                <div
+                  style={{
+                    borderRadius: 12,
+                    border: '1px dashed #94A3B8',
+                    background: '#FFFFFF',
+                    padding: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    textAlign: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#0A2540' }}>
+                    Fotografía del Equipo
+                  </span>
+                  {fotoPreviewUrl ? (
+                    <img
+                      src={fotoPreviewUrl}
+                      alt="Vista previa equipo"
+                      style={{
+                        width: '100%',
+                        height: 98,
+                        objectFit: 'cover',
+                        borderRadius: 8,
+                        border: '1px solid #E2E8F0',
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: '100%',
+                        height: 98,
+                        borderRadius: 8,
+                        background: '#F1F5F9',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: '#64748B',
+                        fontSize: 11,
+                        padding: 8,
+                      }}
+                    >
+                      Sin foto seleccionada
+                    </div>
+                  )}
+                  <label
+                    className="button button-secondary"
+                    style={{
+                      width: '100%',
+                      minHeight: 30,
+                      padding: '4px 10px',
+                      fontSize: 11.5,
+                      cursor: 'pointer',
+                      margin: 0,
+                    }}
+                  >
+                    <Upload size={13} /> {fotoPreviewUrl ? 'Cambiar foto' : 'Subir foto'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={e => {
+                        const file = e.target.files?.[0] ?? null
+                        setFotoEquipoFile(file)
+                        if (file) {
+                          const reader = new FileReader()
+                          reader.onload = () => setFotoPreviewUrl(String(reader.result || ''))
+                          reader.readAsDataURL(file)
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {/* Etiqueta QR generada en tiempo real desde el inicio */}
+                <div
+                  style={{
+                    borderRadius: 12,
+                    border: '1px solid #13D3F788',
+                    background: '#EBFEFF',
+                    padding: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    textAlign: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <span style={{ fontSize: 10.5, fontWeight: 800, color: '#007DFC' }}>
+                    ETIQUETA QR
+                  </span>
+                  {generatedCode && (
+                    <img
+                      src={qrImageUrl(generatedCode, 110)}
+                      alt="QR Automático"
+                      style={{
+                        width: 96,
+                        height: 96,
+                        borderRadius: 8,
+                        background: '#FFFFFF',
+                        padding: 4,
+                        border: '1px solid #CBD5E1',
+                      }}
+                    />
+                  )}
+                  <strong style={{ fontSize: 10.5, color: '#0A2540', letterSpacing: '0.02em' }}>
+                    {generatedCode}
+                  </strong>
+                </div>
+              </div>
+
+              {/* BLOQUE 2: Datos de Identificación Técnica (Marca, Modelo, Serie e Inventario) */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Marca *</span>
                   <input name="marca" defaultValue={text(editing, 'marca') || 'No registra'} required />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Modelo *</span>
                   <input name="modelo" defaultValue={text(editing, 'modelo') || 'No registra'} required />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Número de Serie *</span>
                   <input name="serie" defaultValue={text(editing, 'serie') || 'No registra'} required />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>N.º de Inventario / Placa</span>
+                  <input
+                    name="codigo_inventario"
+                    defaultValue={text(editing, 'codigo_inventario') || 'No registra'}
+                    placeholder="Ej. EB-1 o No registra"
+                  />
+                </label>
+              </div>
+
+              {/* BLOQUE 3: Ubicación, Frecuencias, Estado y Adquisición */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Sede *</span>
                   <input
                     name="sede"
@@ -611,7 +817,7 @@ export default function InventoryModule({
                     ))}
                   </datalist>
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Servicio / Área *</span>
                   <input
                     name="servicio"
@@ -620,11 +826,11 @@ export default function InventoryModule({
                     required
                   />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Localización específica</span>
                   <input name="localizacion" defaultValue={text(editing, 'localizacion')} placeholder="Piso / Cubículo" />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Frecuencia Mantenimiento *</span>
                   <select
                     name="frecuencia_mantenimiento"
@@ -637,7 +843,7 @@ export default function InventoryModule({
                     ))}
                   </select>
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Meses de Cronograma *</span>
                   <input
                     name="meses_mantenimiento"
@@ -651,7 +857,7 @@ export default function InventoryModule({
                     ))}
                   </datalist>
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Frecuencia Calibración</span>
                   <select name="frecuencia_calibracion" defaultValue={text(editing, 'frecuencia_calibracion') || 'No aplica'}>
                     <option value="No aplica">No aplica</option>
@@ -659,7 +865,7 @@ export default function InventoryModule({
                     <option value="Semestral">Semestral</option>
                   </select>
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Parámetro Metrológico a Medir</span>
                   <select name="parametro_medir" defaultValue={text(editing, 'parametro_medir') || 'No aplica'}>
                     {PARAMETROS_MEDICION.map(p => (
@@ -669,15 +875,15 @@ export default function InventoryModule({
                     ))}
                   </select>
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Último Mantenimiento</span>
                   <input type="date" name="ultimo_mantenimiento" defaultValue={text(editing, 'ultimo_mantenimiento')} />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Próximo Mantenimiento</span>
                   <input type="date" name="proximo_mantenimiento" defaultValue={text(editing, 'proximo_mantenimiento')} />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Estado del Activo</span>
                   <select name="estado" defaultValue={text(editing, 'estado') || 'Activo'}>
                     {ESTADOS_EQUIPO.map(e => (
@@ -687,7 +893,7 @@ export default function InventoryModule({
                     ))}
                   </select>
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Estado de Funcionamiento</span>
                   <select
                     name="estado_funcionamiento"
@@ -700,7 +906,7 @@ export default function InventoryModule({
                     ))}
                   </select>
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Tipo de Adquisición</span>
                   <select name="tipo_adquisicion" defaultValue={text(editing, 'tipo_adquisicion') || 'Compra'}>
                     {TIPOS_ADQUISICION.map(ta => (
@@ -710,30 +916,29 @@ export default function InventoryModule({
                     ))}
                   </select>
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Fecha de Instalación</span>
                   <input type="date" name="fecha_instalacion" defaultValue={text(editing, 'fecha_instalacion')} />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Vida Útil (Años)</span>
                   <input type="number" name="vida_util" defaultValue={text(editing, 'vida_util') || '5'} min={1} max={30} />
                 </label>
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Accesorios y Componentes</span>
+                  <input
+                    name="accesorios"
+                    defaultValue={text(editing, 'accesorios')}
+                    placeholder="Ej. Cable de poder, brazalete adulto..."
+                  />
+                </label>
               </div>
 
-              <label className="form-field" style={{ marginTop: 10 }}>
-                <span>Accesorios y Componentes</span>
-                <input
-                  name="accesorios"
-                  defaultValue={text(editing, 'accesorios')}
-                  placeholder="Ej. Cable de poder, brazalete adulto, sensor SpO2..."
-                />
-              </label>
-
-              <label className="form-field" style={{ marginTop: 10 }}>
+              <label className="form-field" style={{ margin: 0 }}>
                 <span>Generalidades (Función, cuidados, limpieza y rutina preventiva)</span>
                 <textarea
                   name="generalidades"
-                  rows={4}
+                  rows={3}
                   defaultValue={
                     text(editing, 'generalidades') ||
                     '1. FUNCIÓN DEL EQUIPO: Dispositivo biomédico para asistencia clínica.\n2. CUIDADOS GENERALES: Mantener en superficie estable y libre de humedad.\n3. LIMPIEZA Y DESINFECCIÓN: Paño suave con desinfectante de amonio cuaternario.'
@@ -741,7 +946,7 @@ export default function InventoryModule({
                 />
               </label>
 
-              <footer className="record-dialog-footer" style={{ marginTop: 16 }}>
+              <footer className="record-dialog-footer" style={{ marginTop: 4 }}>
                 <button type="button" className="button button-secondary" onClick={() => setModalOpen(false)}>
                   Cancelar
                 </button>
@@ -849,11 +1054,11 @@ function EquipmentDetailDrawer({
         <header className="record-dialog-header">
           <div>
             <h2>
-              {text(equipo, 'nombre')} · <span style={{ color: '#1089FE' }}>{text(equipo, 'codigo_inventario')}</span>
+              {text(equipo, 'nombre')} · <span style={{ color: '#1089FE' }}>{eqCode}</span>
             </h2>
             <p>
-              Código Interno: <strong>{eqCode}</strong> · Sede: <strong>{text(equipo, 'sede')}</strong> · Servicio:{' '}
-              <strong>{text(equipo, 'servicio')}</strong>
+              N.º Inventario: <strong>{text(equipo, 'codigo_inventario') || 'No registra'}</strong> · Sede:{' '}
+              <strong>{text(equipo, 'sede')}</strong> · Servicio: <strong>{text(equipo, 'servicio')}</strong>
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -874,11 +1079,11 @@ function EquipmentDetailDrawer({
         </header>
 
         <div className="record-dialog-body" style={{ maxHeight: '80vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {/* Resumen Superior + QR */}
+          {/* Resumen Superior + Foto + QR */}
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: '1fr auto',
+              gridTemplateColumns: text(equipo, 'imagen_url') ? '130px 1fr auto' : '1fr auto',
               gap: 16,
               padding: 16,
               background: '#f8fafc',
@@ -887,6 +1092,20 @@ function EquipmentDetailDrawer({
               alignItems: 'center',
             }}
           >
+            {text(equipo, 'imagen_url') && (
+              <img
+                src={text(equipo, 'imagen_url')}
+                alt={text(equipo, 'nombre')}
+                style={{
+                  width: 130,
+                  height: 112,
+                  objectFit: 'cover',
+                  borderRadius: 10,
+                  border: '1px solid #cbd5e1',
+                  background: '#fff',
+                }}
+              />
+            )}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
               <div>
                 <div style={{ fontSize: 11, color: '#64748b' }}>MARCA / MODELO</div>
