@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
+  AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   ChevronLeft,
+  Lock,
   LogIn,
   QrCode,
   ShieldCheck,
@@ -14,15 +17,18 @@ import Dashboard from './App'
 import { requireSupabase, supabase } from './lib/supabase'
 import PublicIntake from './PublicIntake'
 import './Portal.css'
-import { errorMessage } from './lib/portal-api'
+import { errorMessage, portalRequest, validateStrongPassword } from './lib/portal-api'
 import type { Profile } from './lib/portal-api'
 import { isUserRole } from './lib/roles'
-import type { UserRole } from './lib/roles'
+import SignaturePad from './SignaturePad'
 
 const otpVerifiedTokens = new Set<string>()
-const invitationExpired = 'El enlace de invitación venció o ya fue usado. Pide al administrador TI que reenvíe la invitación.'
-const recoveryExpired = 'El enlace de recuperación venció o ya fue usado. Solicita uno nuevo para cambiar tu contraseña.'
-const DEMO_SESSION_KEY = 'biomedico_metrum_demo_profile_v1'
+const invitationExpired =
+  'El enlace de invitación venció o ya fue usado. Solicita al administrador principal (jonathan@metrumsas.com) que reenvíe la invitación.'
+const recoveryExpired =
+  'El enlace de recuperación venció o ya fue usado. Solicita un nuevo enlace para restablecer tu contraseña.'
+const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000 // 30 minutos de inactividad
+const LOCAL_LOCKOUT_KEY = 'biomedico_gfr_lockout_v1_'
 
 type UrlOtpState = {
   kind?: 'invite' | 'recovery'
@@ -43,7 +49,12 @@ function otpFromUrl(): UrlOtpState {
   if (!isRecoveryPath && !isInvitePath) return {}
 
   const targetPath = isInvitePath ? '/activar-cuenta' : '/restablecer-contrasena'
-  if (params.get('error_description') || hash.get('error_description') || params.get('error_code') || hash.get('error_code')) {
+  if (
+    params.get('error_description') ||
+    hash.get('error_description') ||
+    params.get('error_code') ||
+    hash.get('error_code')
+  ) {
     window.history.replaceState({}, '', targetPath)
     return {
       kind: isInvitePath ? 'invite' : 'recovery',
@@ -57,26 +68,15 @@ function otpFromUrl(): UrlOtpState {
     return {
       kind: urlType,
       token,
-      info: urlType === 'invite' ? 'Validando tu invitación…' : 'Validando tu enlace de recuperación…',
+      info:
+        urlType === 'invite'
+          ? 'Validando tu invitación oficial…'
+          : 'Validando tu enlace de restauración de contraseña…',
       isRecoveryUrl: urlType === 'recovery',
     }
   }
 
   return isRecoveryPath ? { kind: 'recovery', isRecoveryUrl: true } : {}
-}
-
-function readLocalDemoProfile(): Profile | null {
-  try {
-    const raw = localStorage.getItem(DEMO_SESSION_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw)
-    if (parsed && typeof parsed === 'object' && isUserRole(parsed.rol)) {
-      return parsed as Profile
-    }
-  } catch {
-    // ignore
-  }
-  return null
 }
 
 export default function Portal() {
@@ -89,7 +89,7 @@ export default function Portal() {
         : window.location.pathname,
   )
   const [session, setSession] = useState<Session | null>(null)
-  const [profile, setProfile] = useState<Profile | null>(() => (supabase ? null : readLocalDemoProfile()))
+  const [profile, setProfile] = useState<Profile | null>(null)
   const [loading, setLoading] = useState(Boolean(supabase))
   const [authError, setAuthError] = useState('')
   const [authInfo, setAuthInfo] = useState('')
@@ -122,8 +122,8 @@ export default function Portal() {
         kind,
         info:
           kind === 'invite'
-            ? 'Invitación verificada. Elige tu contraseña para activar tu cuenta.'
-            : 'Enlace verificado. Define tu nueva contraseña.',
+            ? 'Invitación verificada. Completa tus datos profesionales, firma digital y contraseña para activar tu cuenta.'
+            : 'Enlace verificado. Define tu nueva contraseña segura para desbloquear y recuperar tu cuenta.',
         isRecoveryUrl: kind === 'recovery',
       })
     })
@@ -138,15 +138,24 @@ export default function Portal() {
     setLoading(true)
     const { data, error } = await supabase
       .from('perfiles')
-      .select('id, identificacion, nombre_completo, correo, telefono, registro_invima, cargo, rol, foto_url, firma_data_url, bloqueado')
+      .select(
+        'id, identificacion, nombre_completo, correo, telefono, registro_invima, cargo, rol, foto_url, firma_data_url, bloqueado, motivo_bloqueo, intentos_fallidos, perfil_completo',
+      )
       .eq('id', activeSession.user.id)
       .maybeSingle()
 
     if (error) {
       setAuthError(error.message)
       setProfile(null)
-    } else if (!data || data.bloqueado || !isUserRole(data.rol)) {
-      setAuthError('Tu cuenta no tiene un rol autorizado (TI u Operativa) o se encuentra suspendida.')
+    } else if (!data || !isUserRole(data.rol)) {
+      setAuthError('Tu cuenta no tiene un rol autorizado (TI u Operativa). Contacta al administrador.')
+      setProfile(null)
+    } else if (data.bloqueado) {
+      setAuthError(
+        data.motivo_bloqueo === 'intentos_fallidos'
+          ? 'Tu cuenta fue bloqueada por seguridad tras 3 intentos fallidos. Debes restablecer tu contraseña para desbloquear el acceso.'
+          : 'Tu cuenta se encuentra suspendida por el administrador.',
+      )
       setProfile(null)
     } else {
       setAuthError('')
@@ -161,6 +170,10 @@ export default function Portal() {
         rol: data.rol,
         foto_url: data.foto_url,
         firma_data_url: data.firma_data_url,
+        bloqueado: data.bloqueado,
+        motivo_bloqueo: data.motivo_bloqueo,
+        intentos_fallidos: data.intentos_fallidos,
+        perfil_completo: data.perfil_completo,
       })
     }
     setLoading(false)
@@ -188,9 +201,8 @@ export default function Portal() {
     }
   }, [loadProfile])
 
-  async function signOut(): Promise<boolean> {
+  const signOut = useCallback(async (): Promise<boolean> => {
     if (!supabase) {
-      localStorage.removeItem(DEMO_SESSION_KEY)
       setProfile(null)
       navigate('/')
       return true
@@ -204,42 +216,61 @@ export default function Portal() {
     setSession(null)
     navigate('/')
     return true
-  }
+  }, [navigate])
 
-  function startDemoSession(role: UserRole) {
-    const demoUser: Profile =
-      role === 'ti'
-        ? {
-            id: 'local-ti-user',
-            identificacion: '1098724281',
-            nombre_completo: 'Jonathan Martinez Bedoya',
-            correo: 'jonathan.martinez@gasparsoftware.com',
-            telefono: '3182353603',
-            registro_invima: 'RH-11209-505',
-            cargo: 'TI / Dirección Ingeniería Biomédica',
-            rol: 'ti',
-          }
-        : {
-            id: 'local-operativa-user',
-            identificacion: '1102360810',
-            nombre_completo: 'Luisa Tarazona Buitrago',
-            correo: 'luisa.tarazona@metrumsas.com',
-            telefono: '3016309154',
-            registro_invima: 'RH-201907-372',
-            cargo: 'Ingeniera Biomédica',
-            rol: 'operativa',
-          }
-    localStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(demoUser))
-    setProfile(demoUser)
-    navigate('/dashboard')
-  }
+  // Cierre automático de sesión por inactividad (30 minutos)
+  useEffect(() => {
+    if (!profile) return
+    let timer: ReturnType<typeof setTimeout>
+    const resetTimer = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        void signOut().then(() => {
+          setAuthInfo('Por seguridad, tu sesión se cerró automáticamente tras 30 minutos de inactividad.')
+          navigate('/iniciar-sesion')
+        })
+      }, INACTIVITY_TIMEOUT_MS)
+    }
+    const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll']
+    events.forEach(ev => window.addEventListener(ev, resetTimer, { passive: true }))
+    resetTimer()
+    return () => {
+      clearTimeout(timer)
+      events.forEach(ev => window.removeEventListener(ev, resetTimer))
+    }
+  }, [profile, signOut, navigate])
 
   const privateRoute = path.startsWith('/dashboard')
   if (loading && privateRoute) {
-    return <div className="portal-loading">Cargando plataforma de Ingeniería Biomédica · González Flórez…</div>
+    return <div className="portal-loading">Verificando credenciales de seguridad · González Flórez…</div>
   }
 
-  if (privateRoute && profile && !recovery) {
+  // Si el usuario autenticado fue invitado pero aún no ha completado sus datos profesionales, llevarlo a /activar-cuenta
+  if (privateRoute && profile && !recovery && path !== '/activar-cuenta') {
+    if (profile.perfil_completo === false && profile.correo.toLowerCase() !== 'jonathan@metrumsas.com') {
+      return (
+        <div className="portal-shell">
+          <AuthForm
+            key="/activar-cuenta"
+            path="/activar-cuenta"
+            session={session}
+            profile={profile}
+            authError={authError}
+            authInfo="Completa tus datos profesionales y firma digital para finalizar la activación de tu cuenta."
+            navigate={navigate}
+            onSignOut={signOut}
+            onProfileCompleted={updated => {
+              setProfile(updated)
+              navigate('/dashboard')
+            }}
+            onPasswordChanged={() => {
+              setRecovery(false)
+              setUrlOtp({})
+            }}
+          />
+        </div>
+      )
+    }
     return <Dashboard user={profile} onSignOut={signOut} />
   }
 
@@ -302,11 +333,14 @@ export default function Portal() {
           authInfo={((path === '/activar-cuenta' || path === '/restablecer-contrasena') && urlOtp.info) || authInfo}
           navigate={navigate}
           onSignOut={signOut}
-          onStartDemo={startDemoSession}
+          onProfileCompleted={updated => {
+            setProfile(updated)
+            navigate('/dashboard')
+          }}
           onPasswordChanged={() => {
             setRecovery(false)
             setUrlOtp({})
-            setAuthInfo('Contraseña actualizada. Inicia sesión con tu nueva contraseña.')
+            setAuthInfo('Contraseña actualizada y cuenta desbloqueada. Inicia sesión con tu nueva contraseña.')
           }}
         />
       ) : path === '/solicitudes/publica' || path === '/equipo-qr' ? (
@@ -451,7 +485,7 @@ function AuthForm({
   authInfo,
   navigate,
   onSignOut,
-  onStartDemo,
+  onProfileCompleted,
   onPasswordChanged,
 }: {
   path: string
@@ -461,15 +495,39 @@ function AuthForm({
   authInfo: string
   navigate: (path: string) => void
   onSignOut: () => Promise<boolean>
-  onStartDemo: (role: UserRole) => void
+  onProfileCompleted: (profile: Profile) => void
   onPasswordChanged: () => void
 }) {
+  const params = new URLSearchParams(window.location.search)
+  const prefilledEmail = params.get('correo') || ''
+
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [lockedAccountEmail, setLockedAccountEmail] = useState('')
+  const [passwordDraft, setPasswordDraft] = useState('')
+  const [firmaActivacion, setFirmaActivacion] = useState('')
+
   const forgot = path === '/recuperar-contrasena'
   const reset = path === '/restablecer-contrasena' || path === '/activar-cuenta'
   const activation = path === '/activar-cuenta'
+
+  function getLocalFailedAttempts(email: string): number {
+    try {
+      return Number(localStorage.getItem(`${LOCAL_LOCKOUT_KEY}${email}`)) || 0
+    } catch {
+      return 0
+    }
+  }
+
+  function setLocalFailedAttempts(email: string, count: number) {
+    try {
+      if (count <= 0) localStorage.removeItem(`${LOCAL_LOCKOUT_KEY}${email}`)
+      else localStorage.setItem(`${LOCAL_LOCKOUT_KEY}${email}`, String(count))
+    } catch {
+      // ignore
+    }
+  }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -478,46 +536,153 @@ function AuthForm({
     setError('')
     setMessage('')
     try {
-      const email = String(fields.get('email') ?? '').trim().toLowerCase()
+      const email = String(fields.get('email') ?? prefilledEmail ?? '').trim().toLowerCase()
       const password = String(fields.get('password') ?? '')
+      const client = requireSupabase()
 
-      if (!supabase) {
-        if (email.includes('operativa') || email.includes('luisa')) {
-          onStartDemo('operativa')
-        } else {
-          onStartDemo('ti')
-        }
+      if (forgot) {
+        if (!email) throw new Error('Ingresa tu correo electrónico institucional.')
+        const { error: resetErr } = await client.auth.resetPasswordForEmail(email, {
+          redirectTo: `${window.location.origin}/restablecer-contrasena`,
+        })
+        if (resetErr) throw resetErr
+        setMessage(
+          'Hemos enviado un enlace seguro a tu correo electrónico para restablecer tu contraseña y desbloquear tu cuenta.',
+        )
         return
       }
 
-      const client = requireSupabase()
-      if (forgot) {
-        const { error } = await client.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/restablecer-contrasena`,
-        })
-        if (error) throw error
-        setMessage('Si el correo tiene una cuenta habilitada, recibirás un enlace para restablecer tu contraseña.')
-      } else if (reset) {
-        if (!session)
+      if (reset) {
+        if (!session) {
           throw new Error(
             activation
-              ? 'Abre el enlace de invitación que recibiste por correo.'
-              : 'Abre el enlace de recuperación que recibiste por correo.',
+              ? 'Abre el enlace de invitación enviado a tu correo electrónico. Si venció, solicita al administrador principal (jonathan@metrumsas.com) que lo reenvíe.'
+              : 'Abre el enlace de restauración enviado a tu correo electrónico. Si venció, solicita uno nuevo.',
           )
-        if (password !== fields.get('confirmation')) throw new Error('Las contraseñas no coinciden.')
-        const { error } = await client.auth.updateUser({ password })
-        if (error) throw error
+        }
+        const pwdPolicyError = validateStrongPassword(password)
+        if (pwdPolicyError) throw new Error(pwdPolicyError)
+        if (password !== fields.get('confirmation')) {
+          throw new Error('Las contraseñas no coinciden.')
+        }
+
         if (activation) {
-          navigate('/dashboard')
+          const identificacion = String(fields.get('identificacion') ?? '').trim()
+          const nombreCompleto = String(fields.get('nombre_completo') ?? '').trim()
+          const telefono = String(fields.get('telefono') ?? '').trim()
+          const cargo = String(fields.get('cargo') ?? '').trim()
+          const registroInvima = String(fields.get('registro_invima') ?? 'No aplica').trim()
+
+          if (identificacion.length < 4) {
+            throw new Error('Ingresa tu número de documento de identificación.')
+          }
+          if (nombreCompleto.length < 3) {
+            throw new Error('Ingresa tu nombre y apellidos completos.')
+          }
+          if (!firmaActivacion) {
+            throw new Error('Por favor traza tu firma digital para los reportes y certificados biomédicos.')
+          }
+
+          const { error: updatePwdErr } = await client.auth.updateUser({ password })
+          if (updatePwdErr) throw updatePwdErr
+
+          const { data: updatedProf, error: rpcErr } = await client.rpc('completar_activacion_perfil', {
+            p_identificacion: identificacion,
+            p_nombre_completo: nombreCompleto,
+            p_telefono: telefono,
+            p_cargo: cargo || 'Ingeniería Biomédica',
+            p_registro_invima: registroInvima || 'No aplica',
+            p_firma_data_url: firmaActivacion,
+          })
+          if (rpcErr) throw rpcErr
+
+          const userEmail = (session.user.email || '').toLowerCase()
+          setLocalFailedAttempts(userEmail, 0)
+
+          if (updatedProf && typeof updatedProf === 'object') {
+            onProfileCompleted(updatedProf as Profile)
+          } else {
+            navigate('/dashboard')
+          }
           return
         }
-        if (!(await onSignOut())) throw new Error('La contraseña cambió, pero no se pudo cerrar la sesión.')
+
+        // Flujo de Restaurar Contraseña (/restablecer-contrasena): actualiza clave y desbloquea cuenta
+        const { error: updateErr } = await client.auth.updateUser({ password })
+        if (updateErr) throw updateErr
+
+        await client.rpc('restablecer_acceso_tras_cambio_clave')
+        if (session.user.email) {
+          setLocalFailedAttempts(session.user.email.toLowerCase(), 0)
+        }
+
+        if (!(await onSignOut())) {
+          throw new Error('La contraseña se actualizó, pero no se pudo cerrar la sesión temporal.')
+        }
         onPasswordChanged()
-      } else {
-        const { error } = await client.auth.signInWithPassword({ email, password })
-        if (error) throw error
-        navigate('/dashboard')
+        return
       }
+
+      // Flujo de Inicio de Sesión Estricto (Correo + Contraseña + Bloqueo al 3.er intento fallido)
+      const { data: preCheck } = await client.rpc('verificar_estado_acceso', { p_correo: email })
+      const localCount = getLocalFailedAttempts(email)
+      const isAlreadyLocked =
+        (preCheck && typeof preCheck === 'object' && 'bloqueado' in preCheck && Boolean(preCheck.bloqueado)) ||
+        localCount >= 3
+
+      if (isAlreadyLocked) {
+        setLockedAccountEmail(email)
+        throw new Error(
+          'ACCESO BLOQUEADO POR SEGURIDAD: Se superó el límite de 3 intentos fallidos. Por seguridad, debes restablecer tu contraseña para desbloquear tu cuenta.',
+        )
+      }
+
+      const { error: signInErr } = await client.auth.signInWithPassword({ email, password })
+      if (signInErr) {
+        // Registrar intento fallido en base de datos y respaldo local
+        const nextLocal = localCount + 1
+        setLocalFailedAttempts(email, nextLocal)
+
+        const { data: strikeData } = await client.rpc('registrar_intento_fallido', { p_correo: email })
+        const dbLocked =
+          strikeData && typeof strikeData === 'object' && 'bloqueado' in strikeData && Boolean(strikeData.bloqueado)
+        const dbAttempts =
+          strikeData && typeof strikeData === 'object' && 'intentos_fallidos' in strikeData
+            ? Number(strikeData.intentos_fallidos)
+            : nextLocal
+        const effectiveAttempts = Math.max(nextLocal, dbAttempts)
+
+        if (dbLocked || effectiveAttempts >= 3) {
+          setLockedAccountEmail(email)
+          // Disparar correo corporativo de alerta de bloqueo
+          void portalRequest({ action: 'notify-lockout', correo: email }).catch(() => {})
+          throw new Error(
+            'Tu cuenta ha sido BLOQUEADA por seguridad tras 3 intentos fallidos de contraseña. Haz clic en "Restaurar contraseña ahora" para recibir un enlace de desbloqueo en tu correo.',
+          )
+        }
+
+        const restantes = Math.max(0, 3 - effectiveAttempts)
+        throw new Error(
+          `Correo o contraseña incorrectos. Intento ${effectiveAttempts} de 3 (${restantes} ${
+            restantes === 1 ? 'intento restante' : 'intentos restantes'
+          } antes del bloqueo de seguridad).`,
+        )
+      }
+
+      // Si las credenciales fueron válidas, verificar una vez más que la cuenta no estuviera bloqueada
+      const { data: postCheck } = await client.rpc('verificar_estado_acceso', { p_correo: email })
+      if (postCheck && typeof postCheck === 'object' && 'bloqueado' in postCheck && Boolean(postCheck.bloqueado)) {
+        await client.auth.signOut()
+        setLockedAccountEmail(email)
+        throw new Error(
+          'Esta cuenta se encuentra bloqueada por seguridad. Debes restablecer tu contraseña para desbloquear el acceso.',
+        )
+      }
+
+      await client.rpc('restablecer_acceso_tras_cambio_clave')
+      setLocalFailedAttempts(email, 0)
+      setLockedAccountEmail('')
+      navigate('/dashboard')
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -525,8 +690,16 @@ function AuthForm({
     }
   }
 
+  const pwdChecks = [
+    { label: 'Mínimo 10 caracteres', ok: passwordDraft.length >= 10 },
+    { label: 'Al menos 1 letra mayúscula (A-Z)', ok: /[A-Z]/.test(passwordDraft) },
+    { label: 'Al menos 1 letra minúscula (a-z)', ok: /[a-z]/.test(passwordDraft) },
+    { label: 'Al menos 1 número (0-9)', ok: /[0-9]/.test(passwordDraft) },
+    { label: 'Al menos 1 símbolo especial (* # @ $ !)', ok: /[^A-Za-z0-9]/.test(passwordDraft) },
+  ]
+
   return (
-    <main className="auth-layout">
+    <main className="auth-layout" style={activation ? { gridTemplateColumns: '1fr 560px', maxWidth: 1140 } : undefined}>
       <div className="auth-intro">
         <img className="auth-intro-logo" src="/gfr-logo-stacked.png" alt="González Flórez Radiología Especializada" />
         <h1>
@@ -535,31 +708,49 @@ function AuthForm({
           en un solo lugar.
         </h1>
         <p>
-          Acceso exclusivo para el equipo de Ingeniería Biomédica y Tecnología de{' '}
-          <strong>González Flórez · Radiología Especializada</strong> y <strong>Metrum SAS</strong>: roles{' '}
-          <strong>TI (Administrador)</strong> y <strong>Operativa (Ingeniería Biomédica)</strong>.
+          Acceso protegido para el equipo de Ingeniería Biomédica y Tecnología de{' '}
+          <strong>González Flórez · Radiología Especializada</strong> y <strong>Metrum SAS</strong>.
         </p>
+        <div className="intake-note" style={{ marginTop: 22 }}>
+          <Lock size={19} />
+          <div>
+            <strong>Protocolo de Seguridad Activo</strong>
+            <br />
+            El acceso está protegido mediante verificación de credenciales, bloqueo automático tras 3 intentos fallidos
+            y cierre de sesión por inactividad (30 min).
+          </div>
+        </div>
       </div>
+
       <section className="auth-card">
         <button className="portal-link" onClick={() => navigate('/')}>
           <ChevronLeft size={15} /> Volver al portal público
         </button>
         <h2>
-          {forgot ? 'Recuperar contraseña' : activation ? 'Activa tu cuenta' : reset ? 'Nueva contraseña' : 'Iniciar sesión'}
+          {forgot
+            ? 'Restaurar contraseña'
+            : activation
+              ? 'Completa tu Registro y Activa tu Cuenta'
+              : reset
+                ? 'Definir nueva contraseña'
+                : 'Iniciar sesión'}
         </h2>
         <p>
           {forgot
-            ? 'Te enviaremos un enlace a tu correo registrado.'
-            : reset
-              ? 'Elige una contraseña segura.'
-              : 'Ingresa con tu correo institucional.'}
+            ? 'Ingresa tu correo institucional para recibir el enlace de restauración y desbloqueo de cuenta.'
+            : activation
+              ? 'Estos datos alimentarán automáticamente tu ficha profesional en el módulo de Personal.'
+              : reset
+                ? 'Define tu nueva contraseña cumpliendo los criterios de seguridad.'
+                : 'Ingresa exclusivamente con tu correo institucional y contraseña.'}
         </p>
+
         {session && !reset ? (
           <div className="auth-existing">
-            <p>{profile ? `Sesión activa: ${profile.correo}` : 'Hay una sesión activa sin acceso autorizado.'}</p>
+            <p>{profile ? `Sesión activa: ${profile.correo}` : 'Sesión pendiente de autorización.'}</p>
             {profile && (
               <button className="button button-primary" onClick={() => navigate('/dashboard')}>
-                Ir al dashboard
+                Ir al panel biomédico
               </button>
             )}
             <button className="button button-secondary" onClick={onSignOut}>
@@ -570,55 +761,162 @@ function AuthForm({
           <form onSubmit={submit}>
             {!reset && (
               <label className="form-field">
-                <span>Correo electrónico</span>
+                <span>Correo electrónico institucional *</span>
                 <input
                   name="email"
                   type="email"
-                  defaultValue="jonathan.martinez@gasparsoftware.com"
+                  defaultValue={prefilledEmail}
+                  placeholder="nombre@metrumsas.com"
                   autoComplete="email"
                   required
                 />
               </label>
             )}
+
+            {activation && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
+                <label className="form-field" style={{ gridColumn: 'span 2', marginBottom: 0 }}>
+                  <span>Nombre y Apellidos Completos *</span>
+                  <input
+                    name="nombre_completo"
+                    defaultValue={profile?.nombre_completo || (session?.user?.user_metadata?.nombre_completo as string) || ''}
+                    placeholder="Ej. Luisa Fernanda Tarazona"
+                    required
+                  />
+                </label>
+                <label className="form-field" style={{ marginBottom: 0 }}>
+                  <span>N.º de Identificación (Cédula) *</span>
+                  <input name="identificacion" placeholder="Ej. 1098724281" required />
+                </label>
+                <label className="form-field" style={{ marginBottom: 0 }}>
+                  <span>Teléfono Celular *</span>
+                  <input name="telefono" placeholder="Ej. 3180000000" required />
+                </label>
+                <label className="form-field" style={{ marginBottom: 0 }}>
+                  <span>Cargo / Especialidad *</span>
+                  <input name="cargo" defaultValue="Ingeniería Biomédica" required />
+                </label>
+                <label className="form-field" style={{ marginBottom: 0 }}>
+                  <span>Registro Sanitario INVIMA (RH) *</span>
+                  <input name="registro_invima" placeholder="Ej. RH-201907-372 o No aplica" required />
+                </label>
+                <div style={{ gridColumn: 'span 2', marginTop: 4 }}>
+                  <SignaturePad
+                    label="Tu Firma Digital Oficial (Para Reportes y Certificados PDF) *"
+                    value={firmaActivacion}
+                    onChange={setFirmaActivacion}
+                  />
+                </div>
+              </div>
+            )}
+
             {!forgot && (
               <label className="form-field">
-                <span>{reset ? 'Nueva contraseña' : 'Contraseña'}</span>
+                <span>{reset ? 'Nueva contraseña segura *' : 'Contraseña *'}</span>
                 <input
                   name="password"
                   type="password"
-                  defaultValue={!supabase ? 'Jota113026*' : undefined}
+                  value={reset ? passwordDraft : undefined}
+                  onChange={reset ? e => setPasswordDraft(e.target.value) : undefined}
+                  placeholder={reset ? 'Mínimo 10 caracteres con mayúscula, número y símbolo' : 'Ingresa tu contraseña'}
                   autoComplete={reset ? 'new-password' : 'current-password'}
                   required
                 />
               </label>
             )}
+
             {reset && (
-              <label className="form-field">
-                <span>Confirmar contraseña</span>
-                <input name="confirmation" type="password" autoComplete="new-password" required />
-              </label>
+              <>
+                <label className="form-field">
+                  <span>Confirmar nueva contraseña *</span>
+                  <input
+                    name="confirmation"
+                    type="password"
+                    placeholder="Repite la contraseña"
+                    autoComplete="new-password"
+                    required
+                  />
+                </label>
+                <div
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 12,
+                    background: '#EBFEFF',
+                    border: '1px solid #13D3F766',
+                    marginBottom: 16,
+                    fontSize: 12,
+                  }}
+                >
+                  <strong style={{ display: 'block', marginBottom: 6, color: '#0A2540' }}>
+                    Requisitos de seguridad de la contraseña:
+                  </strong>
+                  {pwdChecks.map(c => (
+                    <div
+                      key={c.label}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        color: c.ok ? '#059669' : '#64748b',
+                        fontWeight: c.ok ? 700 : 500,
+                        marginBottom: 2,
+                      }}
+                    >
+                      <CheckCircle2 size={13} /> {c.label}
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
+
             <button className="button button-primary auth-submit" disabled={busy} type="submit">
-              {busy ? 'Procesando…' : forgot ? 'Enviar enlace' : reset ? 'Guardar contraseña' : 'Ingresar'}
+              {busy
+                ? 'Verificando seguridad…'
+                : forgot
+                  ? 'Enviar enlace de restauración'
+                  : activation
+                    ? 'Guardar mis datos y activar cuenta'
+                    : reset
+                      ? 'Guardar nueva contraseña'
+                      : 'Ingresar'}
             </button>
           </form>
         )}
 
         {(error || authError) && (
           <div className="portal-error" role="alert">
-            {error || authError}
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+              <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{error || authError}</span>
+            </div>
+            {lockedAccountEmail && !forgot && (
+              <div style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="button button-primary"
+                  style={{ width: '100%', minHeight: 36, fontSize: 12 }}
+                  onClick={() =>
+                    navigate(`/recuperar-contrasena?correo=${encodeURIComponent(lockedAccountEmail)}`)
+                  }
+                >
+                  Restaurar contraseña ahora para desbloquear cuenta
+                </button>
+              </div>
+            )}
           </div>
         )}
+
         {(message || authInfo) && (
           <div className="portal-success" role="status">
             {message || authInfo}
           </div>
         )}
+
         <button
           className="portal-link auth-forgot"
           onClick={() => navigate(forgot || reset ? '/iniciar-sesion' : '/recuperar-contrasena')}
         >
-          {forgot || reset ? 'Volver a iniciar sesión' : '¿Olvidaste tu contraseña?'}
+          {forgot || reset ? 'Volver a iniciar sesión' : '¿Olvidaste tu contraseña o tu cuenta fue bloqueada?'}
         </button>
       </section>
     </main>

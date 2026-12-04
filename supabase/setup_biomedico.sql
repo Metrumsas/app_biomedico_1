@@ -15,7 +15,7 @@ begin
   end if;
 end $$;
 
--- 2. Tabla de Perfiles (Personal Biom?dico y TI)
+-- 2. Tabla de Perfiles (Personal Biomédico y TI)
 create table if not exists public.perfiles (
   id uuid primary key references auth.users(id) on delete cascade,
   identificacion text,
@@ -23,14 +23,23 @@ create table if not exists public.perfiles (
   correo text not null,
   telefono text,
   registro_invima text default 'No aplica',
-  cargo text default 'Ingenier?a Biom?dica',
+  cargo text default 'Ingeniería Biomédica',
   rol public.rol_usuario_biomedico,
   foto_url text,
   firma_data_url text,
   bloqueado boolean not null default false,
+  motivo_bloqueo text,
+  intentos_fallidos integer not null default 0,
+  bloqueado_en timestamptz,
+  perfil_completo boolean not null default false,
   creado_en timestamptz not null default now(),
   actualizado_en timestamptz not null default now()
 );
+
+alter table public.perfiles add column if not exists motivo_bloqueo text;
+alter table public.perfiles add column if not exists intentos_fallidos integer not null default 0;
+alter table public.perfiles add column if not exists bloqueado_en timestamptz;
+alter table public.perfiles add column if not exists perfil_completo boolean not null default false;
 
 create table if not exists public.perfiles_anexos (
   id uuid primary key default gen_random_uuid(),
@@ -358,23 +367,44 @@ as $$
   );
 $$;
 
+-- Exclusivo para jonathan@metrumsas.com (Administrador único de Usuarios y Roles)
+create or replace function public.es_superadmin_usuarios()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.perfiles
+    where id = auth.uid()
+      and bloqueado = false
+      and rol = 'ti'
+      and lower(trim(correo)) = 'jonathan@metrumsas.com'
+  );
+$$;
+
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_email text := lower(trim(coalesce(new.email, '')));
 begin
-  insert into public.perfiles (id, correo, nombre_completo, rol)
+  insert into public.perfiles (id, correo, nombre_completo, rol, perfil_completo)
   values (
     new.id,
-    coalesce(new.email, ''),
-    coalesce(new.raw_user_meta_data ->> 'nombre_completo', split_part(coalesce(new.email, ''), '@', 1)),
+    v_email,
+    coalesce(new.raw_user_meta_data ->> 'nombre_completo', split_part(v_email, '@', 1)),
     case
+      when v_email = 'jonathan@metrumsas.com' then 'ti'::public.rol_usuario_biomedico
       when (new.raw_user_meta_data ->> 'rol') in ('ti', 'operativa')
         then (new.raw_user_meta_data ->> 'rol')::public.rol_usuario_biomedico
       else null
-    end
+    end,
+    case when v_email = 'jonathan@metrumsas.com' then true else false end
   )
   on conflict (id) do update
     set correo = excluded.correo,
@@ -387,6 +417,172 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- ============================================================================
+-- SEGURIDAD DE ACCESO: BLOQUEO POR 3 INTENTOS FALLIDOS Y ACTIVACIÓN DE PERFIL
+-- ============================================================================
+
+-- 1. Verifica antes o durante el login si el correo está bloqueado
+create or replace function public.verificar_estado_acceso(p_correo text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_perfil record;
+begin
+  select id, correo, bloqueado, motivo_bloqueo, intentos_fallidos
+    into v_perfil
+    from public.perfiles
+   where lower(trim(correo)) = lower(trim(coalesce(p_correo, '')))
+   limit 1;
+
+  if not found then
+    return jsonb_build_object('existe', false, 'bloqueado', false, 'intentos_fallidos', 0);
+  end if;
+
+  return jsonb_build_object(
+    'existe', true,
+    'bloqueado', v_perfil.bloqueado,
+    'motivo_bloqueo', coalesce(v_perfil.motivo_bloqueo, ''),
+    'intentos_fallidos', v_perfil.intentos_fallidos
+  );
+end;
+$$;
+
+grant execute on function public.verificar_estado_acceso(text) to anon, authenticated;
+
+-- 2. Registra un intento fallido de contraseña y bloquea al llegar a 3
+create or replace function public.registrar_intento_fallido(p_correo text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_perfil record;
+  v_nuevos_intentos integer;
+  v_bloqueado boolean;
+begin
+  select *
+    into v_perfil
+    from public.perfiles
+   where lower(trim(correo)) = lower(trim(coalesce(p_correo, '')))
+   for update;
+
+  if not found then
+    return jsonb_build_object('bloqueado', false, 'intentos_fallidos', 0, 'restantes', 3);
+  end if;
+
+  if v_perfil.bloqueado then
+    return jsonb_build_object(
+      'bloqueado', true,
+      'motivo_bloqueo', coalesce(v_perfil.motivo_bloqueo, 'intentos_fallidos'),
+      'intentos_fallidos', v_perfil.intentos_fallidos,
+      'restantes', 0
+    );
+  end if;
+
+  v_nuevos_intentos := coalesce(v_perfil.intentos_fallidos, 0) + 1;
+  v_bloqueado := v_nuevos_intentos >= 3;
+
+  update public.perfiles
+     set intentos_fallidos = v_nuevos_intentos,
+         bloqueado = case when v_bloqueado then true else bloqueado end,
+         motivo_bloqueo = case when v_bloqueado then 'intentos_fallidos' else motivo_bloqueo end,
+         bloqueado_en = case when v_bloqueado then now() else bloqueado_en end,
+         actualizado_en = now()
+   where id = v_perfil.id;
+
+  return jsonb_build_object(
+    'bloqueado', v_bloqueado,
+    'recien_bloqueado', v_bloqueado,
+    'nombre_completo', v_perfil.nombre_completo,
+    'correo', v_perfil.correo,
+    'intentos_fallidos', v_nuevos_intentos,
+    'restantes', greatest(0, 3 - v_nuevos_intentos)
+  );
+end;
+$$;
+
+grant execute on function public.registrar_intento_fallido(text) to anon, authenticated;
+
+-- 3. Reinicia el contador de intentos tras login exitoso o restablecimiento de contraseña
+create or replace function public.restablecer_acceso_tras_cambio_clave()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Sesión no válida.';
+  end if;
+
+  update public.perfiles
+     set intentos_fallidos = 0,
+         bloqueado = case when coalesce(motivo_bloqueo, 'intentos_fallidos') = 'intentos_fallidos' then false else bloqueado end,
+         motivo_bloqueo = case when coalesce(motivo_bloqueo, 'intentos_fallidos') = 'intentos_fallidos' then null else motivo_bloqueo end,
+         bloqueado_en = null,
+         actualizado_en = now()
+   where id = auth.uid();
+
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+grant execute on function public.restablecer_acceso_tras_cambio_clave() to authenticated;
+
+-- 4. Completa los datos profesionales y firma del usuario invitado al activar su cuenta
+create or replace function public.completar_activacion_perfil(
+  p_identificacion text,
+  p_nombre_completo text,
+  p_telefono text,
+  p_cargo text,
+  p_registro_invima text,
+  p_firma_data_url text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_perfil public.perfiles;
+begin
+  if auth.uid() is null then
+    raise exception 'Debes abrir el enlace de activación enviado a tu correo.';
+  end if;
+
+  if length(trim(coalesce(p_identificacion, ''))) < 4 then
+    raise exception 'Ingresa tu número de documento de identificación.';
+  end if;
+  if length(trim(coalesce(p_nombre_completo, ''))) < 3 then
+    raise exception 'Ingresa tu nombre completo.';
+  end if;
+
+  update public.perfiles
+     set identificacion = trim(p_identificacion),
+         nombre_completo = trim(p_nombre_completo),
+         telefono = trim(coalesce(p_telefono, '')),
+         cargo = coalesce(nullif(trim(p_cargo), ''), 'Ingeniería Biomédica'),
+         registro_invima = coalesce(nullif(trim(p_registro_invima), ''), 'No aplica'),
+         firma_data_url = nullif(trim(coalesce(p_firma_data_url, '')), ''),
+         perfil_completo = true,
+         intentos_fallidos = 0,
+         bloqueado = false,
+         motivo_bloqueo = null,
+         actualizado_en = now()
+   where id = auth.uid()
+   returning * into v_perfil;
+
+  return to_jsonb(v_perfil);
+end;
+$$;
+
+grant execute on function public.completar_activacion_perfil(text, text, text, text, text, text) to authenticated;
 
 -- ============================================================================
 -- RPCs P?BLICOS (CONSULTA QR DE EQUIPO Y RADICACI?N DE SOLICITUDES SIN LOGIN)
@@ -553,18 +749,22 @@ create policy sedes_select_public on public.sedes for select to anon, authentica
 drop policy if exists sedes_write_auth on public.sedes;
 create policy sedes_write_auth on public.sedes for all to authenticated using (public.es_usuario_autorizado()) with check (public.es_usuario_autorizado());
 
--- Perfiles
+-- Perfiles (Solo el usuario sobre sus propios datos básicos o el superadministrador jonathan@metrumsas.com)
 drop policy if exists perfiles_select_auth on public.perfiles;
 create policy perfiles_select_auth on public.perfiles for select to authenticated using (id = auth.uid() or public.es_usuario_autorizado());
 
 drop policy if exists perfiles_update_self_or_ti on public.perfiles;
 create policy perfiles_update_self_or_ti on public.perfiles for update to authenticated
-  using (id = auth.uid() or public.es_rol_ti())
-  with check (id = auth.uid() or public.es_rol_ti());
+  using (id = auth.uid() or public.es_superadmin_usuarios())
+  with check (id = auth.uid() or public.es_superadmin_usuarios());
 
 drop policy if exists perfiles_insert_ti on public.perfiles;
 create policy perfiles_insert_ti on public.perfiles for insert to authenticated
-  with check (id = auth.uid() or public.es_rol_ti());
+  with check (id = auth.uid() or public.es_superadmin_usuarios());
+
+drop policy if exists perfiles_delete_superadmin on public.perfiles;
+create policy perfiles_delete_superadmin on public.perfiles for delete to authenticated
+  using (public.es_superadmin_usuarios() and lower(trim(correo)) <> 'jonathan@metrumsas.com');
 
 -- Tablas operativas: acceso completo para usuarios autenticados con rol TI u Operativa
 do $$

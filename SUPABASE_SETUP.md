@@ -15,11 +15,11 @@ Esta aplicación sigue exactamente la arquitectura de **APPSarlatf** (React 18 +
      - Las **27 Variables Metrológicas** con sus rangos de medición, rangos de calibración, error máximo permitido (`MEP`), división de escala y puntos nominales de calibración.
      - Los **149 Protocolos Preventivos** por tipo de equipo biomédico.
 
-## 2. Crear tu usuario Administrador (`TI`)
+## 2. Crear tu usuario Superadministrador Principal (`jonathan@metrumsas.com`)
 
 1. En Supabase, ve a **Authentication** → **Users** → **Add user** → **Create new user**.
-2. Ingresa tu correo (por ejemplo `jonathan.martinez@gasparsoftware.com`) y tu contraseña, marcando **Auto Confirm User**.
-3. En **SQL Editor**, asigna el rol `ti` y tus datos profesionales ejecutando:
+2. Ingresa tu correo **`jonathan@metrumsas.com`** y tu contraseña segura, marcando **Auto Confirm User**.
+3. En **SQL Editor**, asigna tus datos profesionales ejecutando:
 
 ```sql
 update public.perfiles
@@ -30,9 +30,13 @@ set
   registro_invima = 'RH-11209-505',
   cargo = 'TI / Dirección Ingeniería Biomédica',
   telefono = '3182353603',
-  bloqueado = false
-where correo = 'jonathan.martinez@gasparsoftware.com';
+  perfil_completo = true,
+  bloqueado = false,
+  intentos_fallidos = 0
+where lower(correo) = 'jonathan@metrumsas.com';
 ```
+
+> **Exclusividad de Administración de Usuarios:** Solo la cuenta **`jonathan@metrumsas.com`** puede ver el módulo **Usuarios y roles**, enviar invitaciones por correo y asignar los roles `TI` u `Operativa`. Cuando un usuario invitado abre su correo en `/activar-cuenta`, completa su identificación, teléfono, cargo, registro INVIMA, firma digital y contraseña, alimentando automáticamente el módulo de **Personal**.
 
 ### Roles del Sistema
 

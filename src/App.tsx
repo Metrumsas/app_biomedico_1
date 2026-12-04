@@ -23,6 +23,7 @@ import './App.css'
 import './RecordDialog.css'
 import { emptyData, loadSource, sources } from './lib/dashboard-data'
 import type { DashboardData, DataRow, Source } from './lib/dashboard-data'
+import { isSuperAdmin } from './lib/portal-api'
 import type { Profile } from './lib/portal-api'
 import { roleLabels } from './lib/roles'
 import DashboardOverview from './DashboardOverview'
@@ -33,6 +34,7 @@ import ScheduleModule from './ScheduleModule'
 import {
   CatalogsModule,
   DocumentsAndActivitiesModule,
+  ExclusiveUserRolesModule,
   RequestsModule,
   SparePartsModule,
   StaffUsersModule,
@@ -40,20 +42,21 @@ import {
 } from './OperationalModules'
 
 const modules = [
-  { id: 'dashboard', label: 'Resumen general', icon: LayoutDashboard },
-  { id: 'mantenimiento', label: 'Mantenimiento', icon: Wrench },
-  { id: 'calibracion', label: 'Calibración', icon: Gauge },
-  { id: 'solicitudes', label: 'Solicitudes', icon: AlertTriangle },
-  { id: 'inventario', label: 'Inventario', icon: Package },
-  { id: 'inactivos', label: 'Inactivos', icon: PowerOff },
-  { id: 'cronograma', label: 'Cronograma', icon: CalendarDays },
-  { id: 'proximos', label: 'Próximos', icon: CalendarClock },
-  { id: 'repuestos', label: 'Repuestos', icon: ClipboardList },
-  { id: 'trazabilidades', label: 'Trazabilidades', icon: ShieldCheck },
-  { id: 'variables', label: 'Variables metrológicas', icon: Gauge },
-  { id: 'rutinas', label: 'Rutinas de mantenimiento', icon: FileText },
-  { id: 'informacion', label: 'Información y plan', icon: BookOpen },
-  { id: 'personal', label: 'Personal y roles', icon: UsersRound },
+  { id: 'dashboard', label: 'Resumen general', icon: LayoutDashboard, superAdminOnly: false },
+  { id: 'mantenimiento', label: 'Mantenimiento', icon: Wrench, superAdminOnly: false },
+  { id: 'calibracion', label: 'Calibración', icon: Gauge, superAdminOnly: false },
+  { id: 'solicitudes', label: 'Solicitudes', icon: AlertTriangle, superAdminOnly: false },
+  { id: 'inventario', label: 'Inventario', icon: Package, superAdminOnly: false },
+  { id: 'inactivos', label: 'Inactivos', icon: PowerOff, superAdminOnly: false },
+  { id: 'cronograma', label: 'Cronograma', icon: CalendarDays, superAdminOnly: false },
+  { id: 'proximos', label: 'Próximos', icon: CalendarClock, superAdminOnly: false },
+  { id: 'repuestos', label: 'Repuestos', icon: ClipboardList, superAdminOnly: false },
+  { id: 'trazabilidades', label: 'Trazabilidades', icon: ShieldCheck, superAdminOnly: false },
+  { id: 'variables', label: 'Variables metrológicas', icon: Gauge, superAdminOnly: false },
+  { id: 'rutinas', label: 'Rutinas de mantenimiento', icon: FileText, superAdminOnly: false },
+  { id: 'informacion', label: 'Información y plan', icon: BookOpen, superAdminOnly: false },
+  { id: 'personal', label: 'Personal', icon: UsersRound, superAdminOnly: false },
+  { id: 'usuarios-roles', label: 'Usuarios y roles', icon: ShieldCheck, superAdminOnly: true },
 ] as const
 
 type ModuleId = (typeof modules)[number]['id']
@@ -112,7 +115,8 @@ export default function App({
     setRefreshTick(t => t + 1)
   }, [])
 
-  const currentModuleMeta = modules.find(m => m.id === active) ?? modules[0]
+  const visibleModules = modules.filter(m => !m.superAdminOnly || isSuperAdmin(user))
+  const currentModuleMeta = visibleModules.find(m => m.id === active) ?? visibleModules[0]
 
   return (
     <div className="app-shell">
@@ -141,7 +145,7 @@ export default function App({
         </div>
 
         <nav className="nav-list" style={{ overflowY: 'auto', flex: 1 }}>
-          {modules.map(item => {
+          {visibleModules.map(item => {
             const Icon = item.icon
             const isCurrent = active === item.id
             return (
@@ -322,6 +326,14 @@ export default function App({
 
           {active === 'personal' && (
             <StaffUsersModule
+              data={data}
+              user={user}
+              onNavigateToRoles={isSuperAdmin(user) ? () => selectModule('usuarios-roles') : undefined}
+            />
+          )}
+
+          {active === 'usuarios-roles' && (
+            <ExclusiveUserRolesModule
               data={data}
               user={user}
               onRefresh={triggerRefresh}

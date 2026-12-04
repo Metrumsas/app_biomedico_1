@@ -1170,8 +1170,131 @@ export function DocumentsAndActivitiesModule({
   )
 }
 
-// 6. Personal y Usuarios (Roles TI y Operativa + Registro INVIMA + Anexos Profesionales)
+// 6. Personal Biomédico (Alimentado automáticamente cuando el usuario completa su invitación)
 export function StaffUsersModule({
+  data,
+  user,
+  onNavigateToRoles,
+}: {
+  data: DashboardData
+  user: Profile
+  onNavigateToRoles?: () => void
+}) {
+  const canManageRoles =
+    String(user.correo || '').trim().toLowerCase() === 'jonathan@metrumsas.com' && user.rol === 'ti'
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <section
+        className="panel"
+        style={{
+          padding: '18px 22px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+        }}
+      >
+        <div>
+          <h2 style={{ margin: 0, fontSize: 17, color: '#007DFC', fontWeight: 800 }}>
+            Directorio de Personal Biomédico y Tecnológico
+          </h2>
+          <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: 12.5 }}>
+            Información profesional (Identificación, Registro Sanitario INVIMA, Teléfono, Cargo y Firma) alimentada automáticamente cuando cada usuario invitado activa su cuenta.
+          </p>
+        </div>
+        {canManageRoles && onNavigateToRoles && (
+          <button className="button button-primary" onClick={onNavigateToRoles}>
+            <ShieldCheck size={15} /> Administrar Usuarios y Roles
+          </button>
+        )}
+      </section>
+
+      <section className="panel records-panel">
+        <div className="table-scroll">
+          <table className="records-table">
+            <thead>
+              <tr>
+                <th>Identificación</th>
+                <th>Nombre Completo</th>
+                <th>Registro INVIMA</th>
+                <th>Correo Institucional</th>
+                <th>Teléfono</th>
+                <th>Cargo</th>
+                <th>Rol Asignado</th>
+                <th>Estado Registro</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.perfiles.rows.map(p => {
+                const completo = Boolean(p.perfil_completo) || Boolean(text(p, 'identificacion'))
+                return (
+                  <tr key={text(p, 'id')}>
+                    <td>
+                      <strong>{text(p, 'identificacion') || 'Pendiente'}</strong>
+                    </td>
+                    <td>
+                      <strong>{text(p, 'nombre_completo')}</strong>
+                    </td>
+                    <td>
+                      <span
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: 6,
+                          background: '#EBFEFF',
+                          color: '#007DFC',
+                          fontWeight: 700,
+                          fontSize: 11.5,
+                        }}
+                      >
+                        {text(p, 'registro_invima') || 'Pendiente'}
+                      </span>
+                    </td>
+                    <td>{text(p, 'correo')}</td>
+                    <td>{text(p, 'telefono') || 'Sin registrar'}</td>
+                    <td>{text(p, 'cargo') || 'Ingeniería Biomédica'}</td>
+                    <td>
+                      <span
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: 99,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: text(p, 'rol') === 'ti' ? '#EDE9FE' : '#DCFCE7',
+                          color: text(p, 'rol') === 'ti' ? '#6D28D9' : '#15803D',
+                        }}
+                      >
+                        {text(p, 'rol') === 'ti' ? 'TI (Administrador)' : 'Operativa (Biomédicos)'}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: 99,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: completo ? '#DCFCE7' : '#FEF3C7',
+                          color: completo ? '#15803D' : '#B45309',
+                        }}
+                      >
+                        {completo ? 'Datos Completos' : 'Invitación Enviada'}
+                      </span>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+// 7. Gestión Exclusiva de Usuarios y Roles (SOLO VISIBLE Y ACCESIBLE PARA jonathan@metrumsas.com)
+export function ExclusiveUserRolesModule({
   data,
   user,
   onRefresh,
@@ -1183,40 +1306,138 @@ export function StaffUsersModule({
   const [modalOpen, setModalOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
 
-  async function handleSaveStaff(e: React.FormEvent<HTMLFormElement>) {
+  const isAuthorizedSuperAdmin =
+    String(user.correo || '').trim().toLowerCase() === 'jonathan@metrumsas.com' && user.rol === 'ti'
+
+  if (!isAuthorizedSuperAdmin) {
+    return (
+      <section className="panel" style={{ padding: 28, textAlign: 'center' }}>
+        <ShieldCheck size={34} color="#EF4444" style={{ margin: '0 auto 10px' }} />
+        <h2 style={{ margin: 0, fontSize: 18 }}>Acceso Exclusivo Restringido</h2>
+        <p style={{ color: '#64748b', marginTop: 6 }}>
+          Únicamente el administrador principal (<strong>jonathan@metrumsas.com</strong>) tiene autorización para
+          visualizar y gestionar la creación de usuarios y asignación de roles.
+        </p>
+      </section>
+    )
+  }
+
+  async function handleInviteUser(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     setBusy(true)
     setMsg('')
+    setErr('')
     try {
-      const payload = {
-        identificacion: String(form.get('identificacion') ?? '').trim(),
-        nombre_completo: String(form.get('nombre_completo') ?? '').trim(),
-        correo: String(form.get('correo') ?? '').trim().toLowerCase(),
-        telefono: String(form.get('telefono') ?? '').trim(),
-        registro_invima: String(form.get('registro_invima') ?? 'No aplica').trim(),
-        cargo: String(form.get('cargo') ?? 'Ingeniería Biomédica').trim(),
-        rol: String(form.get('rol') ?? 'operativa') === 'ti' ? 'ti' : 'operativa',
-        bloqueado: false,
-      }
+      const nombre = String(form.get('nombre_completo') ?? '').trim()
+      const correo = String(form.get('correo') ?? '').trim().toLowerCase()
+      const rol = String(form.get('rol') ?? 'operativa') === 'ti' ? 'ti' : 'operativa'
 
       if (supabase) {
-        try {
-          await portalRequest({ action: 'invite', ...payload })
-          setMsg(`Invitación enviada a ${payload.correo}`)
-        } catch {
-          await saveRecord('perfiles', payload)
-          setMsg(`Perfil registrado para ${payload.correo}`)
-        }
+        await portalRequest({
+          action: 'invite-user',
+          nombre_completo: nombre,
+          correo,
+          rol,
+        })
       } else {
-        await saveRecord('perfiles', payload)
-        setMsg(`Personal registrado: ${payload.nombre_completo}`)
+        await saveRecord('perfiles', {
+          nombre_completo: nombre,
+          correo,
+          rol,
+          cargo: rol === 'ti' ? 'TI' : 'Ingeniería Biomédica',
+          registro_invima: 'Pendiente de registro',
+          perfil_completo: false,
+          bloqueado: false,
+          intentos_fallidos: 0,
+        })
       }
+
+      setMsg(
+        `Solicitud de creación enviada a ${correo}. El usuario recibirá un correo corporativo para completar sus datos profesionales (Identificación, Teléfono, INVIMA, Firma) y asignar su contraseña.`,
+      )
       setModalOpen(false)
       onRefresh()
-    } catch (err) {
-      alert(errorMessage(err))
+    } catch (error) {
+      setErr(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleRoleChange(target: DataRow, nuevoRol: 'ti' | 'operativa') {
+    const correo = text(target, 'correo').toLowerCase()
+    if (correo === 'jonathan@metrumsas.com') return
+    setBusy(true)
+    setMsg('')
+    setErr('')
+    try {
+      if (supabase) {
+        await portalRequest({ action: 'change-role', userId: text(target, 'id'), rol: nuevoRol })
+      } else {
+        await saveRecord('perfiles', { rol: nuevoRol }, text(target, 'id'))
+      }
+      setMsg(`Rol actualizado para ${correo}.`)
+      onRefresh()
+    } catch (error) {
+      setErr(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleToggleBlock(target: DataRow) {
+    const correo = text(target, 'correo').toLowerCase()
+    if (correo === 'jonathan@metrumsas.com') return
+    const currentlyBlocked = Boolean(target.bloqueado)
+    setBusy(true)
+    setMsg('')
+    setErr('')
+    try {
+      if (supabase) {
+        await portalRequest({
+          action: 'set-access',
+          userId: text(target, 'id'),
+          blocked: !currentlyBlocked,
+        })
+      } else {
+        await saveRecord(
+          'perfiles',
+          {
+            bloqueado: !currentlyBlocked,
+            motivo_bloqueo: !currentlyBlocked ? 'administrador' : null,
+            intentos_fallidos: !currentlyBlocked ? 3 : 0,
+          },
+          text(target, 'id'),
+        )
+      }
+      setMsg(
+        !currentlyBlocked
+          ? `Acceso suspendido para ${correo}.`
+          : `Cuenta desbloqueada y habilitada para ${correo}.`,
+      )
+      onRefresh()
+    } catch (error) {
+      setErr(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleResendInvite(target: DataRow) {
+    const correo = text(target, 'correo')
+    setBusy(true)
+    setMsg('')
+    setErr('')
+    try {
+      if (supabase) {
+        await portalRequest({ action: 'resend-invite', userId: text(target, 'id') })
+      }
+      setMsg(`Correo de invitación y registro reenviado a ${correo}.`)
+    } catch (error) {
+      setErr(errorMessage(error))
     } finally {
       setBusy(false)
     }
@@ -1224,65 +1445,177 @@ export function StaffUsersModule({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <section className="panel" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <section
+        className="panel"
+        style={{
+          padding: '20px 24px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+          borderLeft: '4px solid #1089FE',
+        }}
+      >
         <div>
-          <h2 style={{ margin: 0, fontSize: 17 }}>Personal Biomédico y Usuarios Autorizados (Roles TI y Operativa)</h2>
-          <p style={{ margin: '3px 0 0', color: '#64748b', fontSize: 12.5 }}>
-            Gestión de ingenieros biomédicos, registro INVIMA (RH), cargos y permisos de acceso a la plataforma.
+          <span
+            style={{
+              fontSize: 10.5,
+              fontWeight: 800,
+              color: '#007DFC',
+              letterSpacing: '0.08em',
+              textTransform: 'uppercase',
+            }}
+          >
+            ADMINISTRACIÓN EXCLUSIVA · JONATHAN@METRUMSAS.COM
+          </span>
+          <h2 style={{ margin: '4px 0 0', fontSize: 18, color: '#0A2540', fontWeight: 900 }}>
+            Creación de Usuarios, Invitaciones por Correo y Asignación de Roles
+          </h2>
+          <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: 12.5 }}>
+            Crea solicitudes mediante nombre, correo y rol. El usuario recibirá un correo corporativo donde deberá completar sus datos y asignar su contraseña; esos datos alimentarán automáticamente el módulo de Personal.
           </p>
         </div>
-        {user.rol === 'ti' && (
-          <button className="button button-primary" onClick={() => setModalOpen(true)}>
-            <Plus size={15} /> Registrar / Invitar Personal
-          </button>
-        )}
+        <button className="button button-primary" onClick={() => setModalOpen(true)}>
+          <Plus size={15} /> Nueva Solicitud de Usuario
+        </button>
       </section>
 
       {msg && <div className="portal-success">{msg}</div>}
+      {err && <div className="portal-error">{err}</div>}
 
       <section className="panel records-panel">
         <div className="table-scroll">
           <table className="records-table">
             <thead>
               <tr>
-                <th>Identificación</th>
-                <th>Nombre Completo</th>
-                <th>Registro INVIMA</th>
-                <th>Correo Electrónico</th>
-                <th>Teléfono</th>
-                <th>Cargo</th>
-                <th>Rol del Sistema</th>
+                <th>Nombre / Correo</th>
+                <th>Rol Asignado</th>
+                <th>Estado de Cuenta</th>
+                <th>Intentos Fallidos</th>
+                <th>Acciones de Seguridad</th>
               </tr>
             </thead>
             <tbody>
-              {data.perfiles.rows.map(p => (
-                <tr key={text(p, 'id')}>
-                  <td><strong>{text(p, 'identificacion') || 'S/N'}</strong></td>
-                  <td><strong>{text(p, 'nombre_completo')}</strong></td>
-                  <td>
-                    <span style={{ padding: '2px 8px', borderRadius: 6, background: '#EBFEFF', color: '#007DFC', fontWeight: 700, fontSize: 11.5 }}>
-                      {text(p, 'registro_invima') || 'No aplica'}
-                    </span>
-                  </td>
-                  <td>{text(p, 'correo')}</td>
-                  <td>{text(p, 'telefono')}</td>
-                  <td>{text(p, 'cargo')}</td>
-                  <td>
-                    <span
-                      style={{
-                        padding: '3px 9px',
-                        borderRadius: 99,
-                        fontSize: 11,
-                        fontWeight: 700,
-                        background: text(p, 'rol') === 'ti' ? '#ede9fe' : '#dcfce7',
-                        color: text(p, 'rol') === 'ti' ? '#6d28d9' : '#15803d',
-                      }}
-                    >
-                      {text(p, 'rol') === 'ti' ? 'TI (Administrador)' : 'Operativa (Biomédicos)'}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+              {data.perfiles.rows.map(p => {
+                const correo = text(p, 'correo').toLowerCase()
+                const isRoot = correo === 'jonathan@metrumsas.com'
+                const blocked = Boolean(p.bloqueado)
+                const attempts = Number(p.intentos_fallidos ?? 0)
+                const completo = Boolean(p.perfil_completo) || isRoot
+
+                return (
+                  <tr key={text(p, 'id')}>
+                    <td>
+                      <strong>{text(p, 'nombre_completo') || 'Sin nombre'}</strong>
+                      <div style={{ fontSize: 11.5, color: '#64748b' }}>{text(p, 'correo')}</div>
+                    </td>
+                    <td>
+                      {isRoot ? (
+                        <span
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: 99,
+                            fontSize: 11.5,
+                            fontWeight: 800,
+                            background: '#EBFEFF',
+                            color: '#007DFC',
+                            border: '1px solid #13D3F7',
+                          }}
+                        >
+                          Superadministrador (TI)
+                        </span>
+                      ) : (
+                        <select
+                          value={text(p, 'rol') || 'operativa'}
+                          disabled={busy}
+                          onChange={e =>
+                            void handleRoleChange(p, e.target.value === 'ti' ? 'ti' : 'operativa')
+                          }
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: 8,
+                            border: '1px solid #cbd5e1',
+                            fontWeight: 700,
+                            fontSize: 12,
+                          }}
+                        >
+                          <option value="operativa">Operativa (Ingeniería Biomédica)</option>
+                          <option value="ti">TI (Administrador)</option>
+                        </select>
+                      )}
+                    </td>
+                    <td>
+                      <span
+                        style={{
+                          padding: '3px 10px',
+                          borderRadius: 99,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: blocked
+                            ? '#FEE2E2'
+                            : completo
+                              ? '#DCFCE7'
+                              : '#FEF3C7',
+                          color: blocked
+                            ? '#B91C1C'
+                            : completo
+                              ? '#15803D'
+                              : '#B45309',
+                        }}
+                      >
+                        {blocked
+                          ? text(p, 'motivo_bloqueo') === 'intentos_fallidos'
+                            ? 'Bloqueado (3 intentos fallidos)'
+                            : 'Suspendido'
+                          : completo
+                            ? 'Activo'
+                            : 'Pendiente completar correo'}
+                      </span>
+                    </td>
+                    <td>
+                      <strong style={{ color: attempts >= 3 ? '#B91C1C' : '#334155' }}>
+                        {attempts} / 3
+                      </strong>
+                    </td>
+                    <td>
+                      {isRoot ? (
+                        <span style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>
+                          Cuenta principal protegida
+                        </span>
+                      ) : (
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {!completo && (
+                            <button
+                              type="button"
+                              className="button button-secondary"
+                              style={{ minHeight: 28, padding: '3px 10px', fontSize: 11.5 }}
+                              disabled={busy}
+                              onClick={() => void handleResendInvite(p)}
+                            >
+                              Reenviar correo
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            style={{
+                              minHeight: 28,
+                              padding: '3px 10px',
+                              fontSize: 11.5,
+                              color: blocked ? '#15803D' : '#B91C1C',
+                            }}
+                            disabled={busy}
+                            onClick={() => void handleToggleBlock(p)}
+                          >
+                            {blocked ? 'Desbloquear / Habilitar' : 'Suspender acceso'}
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -1290,53 +1623,65 @@ export function StaffUsersModule({
 
       {modalOpen && (
         <div className="record-dialog-backdrop" role="dialog" aria-modal="true">
-          <div className="record-dialog" style={{ maxWidth: 600, width: '95%' }}>
+          <div className="record-dialog" style={{ maxWidth: 540, width: '95%' }}>
             <header className="record-dialog-header">
-              <h2>Registrar o Invitar Personal Biomédico / TI</h2>
+              <div>
+                <h2>Crear Solicitud de Usuario e Invitación por Correo</h2>
+                <p>
+                  El usuario recibirá un correo corporativo para completar sus datos profesionales y crear su contraseña.
+                </p>
+              </div>
               <button type="button" className="icon-button" onClick={() => setModalOpen(false)}>
                 <X size={18} />
               </button>
             </header>
-            <form onSubmit={handleSaveStaff} className="record-dialog-body">
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <label className="form-field">
-                  <span>N.º Identificación *</span>
-                  <input name="identificacion" required placeholder="Ej. 1098724281" />
-                </label>
-                <label className="form-field">
-                  <span>Nombre Completo *</span>
-                  <input name="nombre_completo" required placeholder="Nombre y Apellidos" />
-                </label>
-                <label className="form-field">
-                  <span>Correo Institucional *</span>
-                  <input type="email" name="correo" required placeholder="usuario@metrumsas.com" />
-                </label>
-                <label className="form-field">
-                  <span>Teléfono</span>
-                  <input name="telefono" placeholder="Ej. 3182353603" />
-                </label>
-                <label className="form-field">
-                  <span>Registro INVIMA (RH)</span>
-                  <input name="registro_invima" defaultValue="RH-" placeholder="Ej. RH-11209-505 o No aplica" />
-                </label>
-                <label className="form-field">
-                  <span>Cargo</span>
-                  <input name="cargo" defaultValue="Biomédicos" />
-                </label>
-                <label className="form-field" style={{ gridColumn: 'span 2' }}>
-                  <span>Rol de Acceso *</span>
-                  <select name="rol" defaultValue="operativa">
-                    <option value="operativa">Operativa (Ingeniería Biomédica)</option>
-                    <option value="ti">TI (Administrador Total)</option>
-                  </select>
-                </label>
+            <form onSubmit={handleInviteUser} className="record-dialog-body">
+              <label className="form-field">
+                <span>Nombre y Apellidos *</span>
+                <input
+                  name="nombre_completo"
+                  required
+                  minLength={3}
+                  placeholder="Ej. Luisa Fernanda Tarazona"
+                />
+              </label>
+              <label className="form-field">
+                <span>Correo Electrónico Institucional *</span>
+                <input
+                  type="email"
+                  name="correo"
+                  required
+                  placeholder="usuario@metrumsas.com"
+                />
+              </label>
+              <label className="form-field">
+                <span>Rol a Asignar *</span>
+                <select name="rol" defaultValue="operativa">
+                  <option value="operativa">Operativa (Ingeniería Biomédica)</option>
+                  <option value="ti">TI (Administrador)</option>
+                </select>
+              </label>
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 10,
+                  background: '#EBFEFF',
+                  border: '1px solid #13D3F766',
+                  fontSize: 12,
+                  color: '#003333',
+                  lineHeight: 1.55,
+                }}
+              >
+                Al enviar esta solicitud, el sistema enviará un correo con la imagen corporativa de{' '}
+                <strong>González Flórez · Radiología Especializada</strong> al usuario para que proporcione su Cédula,
+                Teléfono, Cargo, Registro INVIMA, Firma Digital y Contraseña.
               </div>
-              <footer className="record-dialog-footer" style={{ marginTop: 14 }}>
+              <footer className="record-dialog-footer" style={{ marginTop: 16 }}>
                 <button type="button" className="button button-secondary" onClick={() => setModalOpen(false)}>
                   Cancelar
                 </button>
                 <button type="submit" className="button button-primary" disabled={busy}>
-                  {busy ? 'Guardando…' : 'Guardar Personal'}
+                  {busy ? 'Enviando solicitud…' : 'Enviar Invitación por Correo'}
                 </button>
               </footer>
             </form>
