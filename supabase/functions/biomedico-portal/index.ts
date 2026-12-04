@@ -206,6 +206,35 @@ Deno.serve(async req => {
       return jsonResponse({ ok: true })
     }
 
+    // 0.1 PREVISUALIZACIÓN DE CORREO DE RESTAURACIÓN DE CONTRASEÑA
+    if (action === 'preview-recovery') {
+      const correo = String(body.correo ?? SUPERADMIN_EMAIL).trim().toLowerCase()
+      const nombre = String(body.nombre_completo ?? correo).trim()
+      const recoveryUrl = `${appUrl}/restablecer-contrasena?type=recovery`
+
+      const htmlRecovery = buildCorporateEmailShell({
+        appUrl,
+        badge: 'SEGURIDAD Y RESTAURACIÓN DE ACCESO',
+        title: 'Restablecimiento de Contraseña Institucional',
+        greeting: `Hola, ${nombre}:`,
+        bodyHtml: `
+          <p>Recibimos una solicitud para restablecer la contraseña de tu cuenta en la plataforma de <strong>Ingeniería Biomédica y Metrología</strong> de <strong>González Flórez · Radiología Especializada (Metrum SAS)</strong> (o para desbloquear tu acceso tras 3 intentos fallidos).</p>
+          <p>Haz clic en el siguiente botón para definir tu nueva contraseña segura:</p>
+        `,
+        ctaLabel: 'RESTABLECER CONTRASEÑA Y DESBLOQUEAR ACCESO',
+        ctaUrl: recoveryUrl,
+        footerNote:
+          '<strong>Política de seguridad:</strong> Tu nueva contraseña debe tener mínimo 10 caracteres, incluyendo al menos una letra mayúscula, una minúscula, un número y un símbolo especial. Al guardarla, tu cuenta quedará desbloqueada de inmediato.<br />Si no realizaste esta solicitud, puedes ignorar este mensaje de forma segura.',
+      })
+
+      await sendSmtpEmail(
+        correo,
+        'González Flórez · Ingeniería Biomédica — Restablecer contraseña y desbloquear acceso',
+        htmlRecovery,
+      )
+      return jsonResponse({ ok: true })
+    }
+
     if (action === 'notify-lockout') {
       const correo = String(body.correo ?? '').trim().toLowerCase()
       const nombre = String(body.nombre_completo ?? correo).trim()
