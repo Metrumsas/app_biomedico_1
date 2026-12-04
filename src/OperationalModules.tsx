@@ -3,17 +3,22 @@ import {
   CheckCircle2,
   ClipboardList,
   ExternalLink,
+  FileText,
   Package,
   Plus,
   ShieldCheck,
+  Trash2,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react'
 import {
   dateLabel,
+  deleteRecord,
   extractSedesList,
   saveRecord,
   text,
+  uploadBiomedicoFile,
 } from './lib/dashboard-data'
 import type { DashboardData, DataRow } from './lib/dashboard-data'
 import { errorMessage, portalRequest } from './lib/portal-api'
@@ -1180,21 +1185,140 @@ export function DocumentsAndActivitiesModule({
   )
 }
 
-// 6. Personal Biomédico (Alimentado automáticamente cuando el usuario completa su invitación)
+// 6. Personal Biomédico (Dividido en Área Operativa con Ficha Técnica y Soportes, y Otros Roles)
+const BASE_TITULOS_SOPORTE_PERSONAL = [
+  'Hoja de Vida',
+  'Contrato',
+  'Registro INVIMA',
+  'Diploma / Acta de Grado',
+  'Tarjeta Profesional',
+  'Certificado ISO 17025 Metrología',
+  'Certificado Resolución 3100',
+  'Capacitación Biomédica',
+] as const
+
 export function StaffUsersModule({
   data,
   user,
+  query = '',
+  onRefresh,
   onNavigateToRoles,
 }: {
   data: DashboardData
   user: Profile
+  query?: string
+  onRefresh?: () => void
   onNavigateToRoles?: () => void
 }) {
+  const [selectedOperativo, setSelectedOperativo] = useState<DataRow | null>(null)
+  const [modoTitulo, setModoTitulo] = useState<'lista' | 'nuevo'>('lista')
+  const [tituloSeleccionado, setTituloSeleccionado] = useState<string>('Hoja de Vida')
+  const [nuevoTitulo, setNuevoTitulo] = useState('')
+  const [fechaEmision, setFechaEmision] = useState(() => new Date().toISOString().slice(0, 10))
+  const [fechaVencimiento, setFechaVencimiento] = useState('')
+  const [archivoPdf, setArchivoPdf] = useState<File | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState('')
+  const [uploadMsg, setUploadMsg] = useState('')
+
   const canManageRoles =
     String(user.correo || '').trim().toLowerCase() === 'jonathan@metrumsas.com' && user.rol === 'ti'
 
+  const q = query.trim().toLowerCase()
+  const allPerfiles = data.perfiles.rows.filter(p => {
+    if (!q) return true
+    return [
+      text(p, 'identificacion'),
+      text(p, 'nombre_completo'),
+      text(p, 'correo'),
+      text(p, 'registro_invima'),
+      text(p, 'cargo'),
+    ].some(v => v.toLowerCase().includes(q))
+  })
+
+  // Separación en 2 secciones: 1) Área Operativa Biomédica y 2) Otros Roles (TI / Dirección)
+  const personalOperativo = allPerfiles.filter(p => text(p, 'rol') === 'operativa')
+  const otrosRoles = allPerfiles.filter(p => text(p, 'rol') !== 'operativa')
+
+  // Lista desplegable de títulos alimentada con las opciones base + todos los títulos que los usuarios hayan agregado en otros registros
+  const titulosDinamicos = Array.from(
+    new Set([
+      ...BASE_TITULOS_SOPORTE_PERSONAL,
+      ...data.perfilesAnexos.rows.map(a => text(a, 'titulo').trim()).filter(Boolean),
+    ]),
+  )
+
+  const soportesDelSeleccionado = selectedOperativo
+    ? data.perfilesAnexos.rows.filter(
+        a =>
+          text(a, 'perfil_id') === text(selectedOperativo, 'id') ||
+          (text(selectedOperativo, 'identificacion') &&
+            text(a, 'identificacion') === text(selectedOperativo, 'identificacion')),
+      )
+    : []
+
+  async function handleSubirSoporte(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (!selectedOperativo) return
+    setUploadError('')
+    setUploadMsg('')
+
+    const tituloFinal =
+      modoTitulo === 'nuevo' ? nuevoTitulo.trim() : tituloSeleccionado.trim()
+    if (!tituloFinal) {
+      setUploadError('Selecciona o escribe el título del soporte documental.')
+      return
+    }
+    if (!archivoPdf) {
+      setUploadError('Selecciona el archivo en formato PDF para cargar el soporte.')
+      return
+    }
+    if (!fechaEmision) {
+      setUploadError('Ingresa la fecha de emisión del soporte.')
+      return
+    }
+
+    setUploading(true)
+    try {
+      const profId = text(selectedOperativo, 'id')
+      const publicUrl = await uploadBiomedicoFile(`personal_soportes/${profId}`, archivoPdf)
+      await saveRecord('perfilesAnexos', {
+        perfil_id: profId,
+        identificacion: text(selectedOperativo, 'identificacion') || 'Pendiente',
+        nombre_profesional: text(selectedOperativo, 'nombre_completo') || text(selectedOperativo, 'correo'),
+        titulo: tituloFinal,
+        soporte_url: publicUrl,
+        fecha_emision: fechaEmision,
+        fecha_vencimiento: fechaVencimiento || null,
+      })
+      setArchivoPdf(null)
+      setNuevoTitulo('')
+      setModoTitulo('lista')
+      setTituloSeleccionado(tituloFinal)
+      setFechaVencimiento('')
+      setUploadMsg(`Soporte "${tituloFinal}" cargado correctamente en la Ficha Técnica.`)
+      onRefresh?.()
+    } catch (err) {
+      setUploadError(errorMessage(err))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  async function handleEliminarSoporte(anexo: DataRow) {
+    if (!window.confirm(`¿Eliminar el soporte "${text(anexo, 'titulo')}"?`)) return
+    try {
+      await deleteRecord('perfilesAnexos', text(anexo, 'id'))
+      onRefresh?.()
+    } catch (err) {
+      alert(errorMessage(err))
+    }
+  }
+
+  const today = new Date().toISOString().slice(0, 10)
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <section
         className="panel"
         style={{
@@ -1211,7 +1335,7 @@ export function StaffUsersModule({
             Directorio de Personal Biomédico y Tecnológico
           </h2>
           <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: 12.5 }}>
-            Información profesional (Identificación, Registro Sanitario INVIMA, Teléfono, Cargo y Firma) alimentada automáticamente cuando cada usuario invitado activa su cuenta.
+            Administración de Ficha Técnica y soportes documentales exclusivos del área operativa biomédica, y directorio de demás roles.
           </p>
         </div>
         {canManageRoles && onNavigateToRoles && (
@@ -1221,7 +1345,39 @@ export function StaffUsersModule({
         )}
       </section>
 
+      {/* SECCIÓN 1: ÁREA OPERATIVA · PERSONAL BIOMÉDICO (CON FICHA TÉCNICA Y SOPORTES DOCUMENTALES) */}
       <section className="panel records-panel">
+        <div
+          className="records-toolbar"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            borderBottom: '1px solid #e2e8f0',
+            padding: '16px 20px',
+          }}
+        >
+          <div>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 800,
+                color: '#1089FE',
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
+              }}
+            >
+              SECCIÓN 1 · EXCLUSIVO INGENIERÍA BIOMÉDICA
+            </span>
+            <h2 style={{ margin: '2px 0 0', fontSize: 16, color: '#0A2540', fontWeight: 800 }}>
+              Área Operativa · Personal Biomédico ({personalOperativo.length})
+            </h2>
+            <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>
+              Haz clic en el botón <strong>Ficha Técnica</strong> de cada profesional para consultar sus datos y administrar sus soportes documentales en PDF.
+            </p>
+          </div>
+        </div>
+
         <div className="table-scroll">
           <table className="records-table">
             <thead>
@@ -1232,15 +1388,31 @@ export function StaffUsersModule({
                 <th>Correo Institucional</th>
                 <th>Teléfono</th>
                 <th>Cargo</th>
-                <th>Rol Asignado</th>
+                <th>Soportes</th>
                 <th>Estado Registro</th>
+                <th>Acciones</th>
               </tr>
             </thead>
             <tbody>
-              {data.perfiles.rows.map(p => {
+              {personalOperativo.map(p => {
+                const profId = text(p, 'id')
                 const completo = Boolean(p.perfil_completo) || Boolean(text(p, 'identificacion'))
+                const countSoportes = data.perfilesAnexos.rows.filter(
+                  a =>
+                    text(a, 'perfil_id') === profId ||
+                    (text(p, 'identificacion') && text(a, 'identificacion') === text(p, 'identificacion')),
+                ).length
+
                 return (
-                  <tr key={text(p, 'id')}>
+                  <tr
+                    key={profId}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => {
+                      setUploadError('')
+                      setUploadMsg('')
+                      setSelectedOperativo(p)
+                    }}
+                  >
                     <td>
                       <strong>{text(p, 'identificacion') || 'Pendiente'}</strong>
                     </td>
@@ -1271,11 +1443,126 @@ export function StaffUsersModule({
                           borderRadius: 99,
                           fontSize: 11,
                           fontWeight: 700,
-                          background: text(p, 'rol') === 'ti' ? '#EDE9FE' : '#DCFCE7',
-                          color: text(p, 'rol') === 'ti' ? '#6D28D9' : '#15803D',
+                          background: countSoportes > 0 ? '#EBFEFF' : '#F1F5F9',
+                          color: countSoportes > 0 ? '#007DFC' : '#64748B',
                         }}
                       >
-                        {text(p, 'rol') === 'ti' ? 'TI (Administrador)' : 'Operativa (Biomédicos)'}
+                        {countSoportes} {countSoportes === 1 ? 'soporte' : 'soportes'}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: 99,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: completo ? '#DCFCE7' : '#FEF3C7',
+                          color: completo ? '#15803D' : '#B45309',
+                        }}
+                      >
+                        {completo ? 'Datos Completos' : 'Invitación Enviada'}
+                      </span>
+                    </td>
+                    <td onClick={e => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        style={{ minHeight: 32, padding: '4px 14px', fontSize: 12 }}
+                        onClick={() => {
+                          setUploadError('')
+                          setUploadMsg('')
+                          setSelectedOperativo(p)
+                        }}
+                      >
+                        <FileText size={14} /> Ficha Técnica
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        {!personalOperativo.length && (
+          <div className="empty-state" style={{ minHeight: 140 }}>
+            <strong>No hay personal registrado en el Área Operativa Biomédica</strong>
+          </div>
+        )}
+      </section>
+
+      {/* SECCIÓN 2: DEMÁS ROLES · DIRECCIÓN, ADMINISTRACIÓN Y TI */}
+      <section className="panel records-panel">
+        <div
+          className="records-toolbar"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            borderBottom: '1px solid #e2e8f0',
+            padding: '16px 20px',
+          }}
+        >
+          <div>
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 800,
+                color: '#5651A3',
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
+              }}
+            >
+              SECCIÓN 2 · DIRECCIÓN, CALIDAD Y TI
+            </span>
+            <h2 style={{ margin: '2px 0 0', fontSize: 16, color: '#0A2540', fontWeight: 800 }}>
+              Otros Roles · Personal Administrativo y TI ({otrosRoles.length})
+            </h2>
+            <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>
+              Personal con rol administrativo o de gestión tecnológica en la institución.
+            </p>
+          </div>
+        </div>
+
+        <div className="table-scroll">
+          <table className="records-table">
+            <thead>
+              <tr>
+                <th>Identificación</th>
+                <th>Nombre Completo</th>
+                <th>Correo Institucional</th>
+                <th>Teléfono</th>
+                <th>Cargo</th>
+                <th>Rol Asignado</th>
+                <th>Estado Registro</th>
+              </tr>
+            </thead>
+            <tbody>
+              {otrosRoles.map(p => {
+                const completo = Boolean(p.perfil_completo) || Boolean(text(p, 'identificacion'))
+                return (
+                  <tr key={text(p, 'id')}>
+                    <td>
+                      <strong>{text(p, 'identificacion') || 'Pendiente'}</strong>
+                    </td>
+                    <td>
+                      <strong>{text(p, 'nombre_completo')}</strong>
+                    </td>
+                    <td>{text(p, 'correo')}</td>
+                    <td>{text(p, 'telefono') || 'Sin registrar'}</td>
+                    <td>{text(p, 'cargo') || 'TI / Administración'}</td>
+                    <td>
+                      <span
+                        style={{
+                          padding: '3px 9px',
+                          borderRadius: 99,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: '#EDE9FE',
+                          color: '#6D28D9',
+                        }}
+                      >
+                        TI (Administrador)
                       </span>
                     </td>
                     <td>
@@ -1298,7 +1585,343 @@ export function StaffUsersModule({
             </tbody>
           </table>
         </div>
+        {!otrosRoles.length && (
+          <div className="empty-state" style={{ minHeight: 130 }}>
+            <strong>No hay personal registrado en otros roles</strong>
+          </div>
+        )}
       </section>
+
+      {/* MODAL DE FICHA TÉCNICA DEL PERSONAL OPERATIVO BIOMÉDICO Y CARGA DE SOPORTES DOCUMENTALES */}
+      {selectedOperativo && (
+        <div className="record-dialog-backdrop" role="dialog" aria-modal="true">
+          <div className="record-dialog" style={{ maxWidth: 920, width: '96%' }}>
+            <header className="record-dialog-header">
+              <div>
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 800,
+                    color: '#007DFC',
+                    letterSpacing: '0.08em',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  FICHA TÉCNICA DE PERSONAL BIOMÉDICO · ÁREA OPERATIVA
+                </span>
+                <h2 style={{ marginTop: 2 }}>
+                  {text(selectedOperativo, 'nombre_completo')} ·{' '}
+                  <span style={{ color: '#1089FE' }}>
+                    {text(selectedOperativo, 'registro_invima') || 'INVIMA Pendiente'}
+                  </span>
+                </h2>
+                <p>
+                  Identificación: <strong>{text(selectedOperativo, 'identificacion') || 'Pendiente'}</strong> · Cargo:{' '}
+                  <strong>{text(selectedOperativo, 'cargo') || 'Ingeniería Biomédica'}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setSelectedOperativo(null)}
+              >
+                <X size={18} />
+              </button>
+            </header>
+
+            <div
+              className="record-dialog-body"
+              style={{
+                maxHeight: '80vh',
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 18,
+              }}
+            >
+              {/* Resumen de Datos del Profesional Biomédico + Firma */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: text(selectedOperativo, 'firma_data_url') ? '1fr 220px' : '1fr',
+                  gap: 16,
+                  padding: 16,
+                  borderRadius: 12,
+                  background: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
+                  alignItems: 'center',
+                }}
+              >
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  <div>
+                    <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>NOMBRE COMPLETO</div>
+                    <strong style={{ fontSize: 13.5, color: '#0A2540' }}>
+                      {text(selectedOperativo, 'nombre_completo')}
+                    </strong>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>N.º IDENTIFICACIÓN</div>
+                    <strong style={{ fontSize: 13.5, color: '#0A2540' }}>
+                      {text(selectedOperativo, 'identificacion') || 'Pendiente de registro'}
+                    </strong>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>REGISTRO INVIMA (RH)</div>
+                    <strong style={{ fontSize: 13.5, color: '#007DFC' }}>
+                      {text(selectedOperativo, 'registro_invima') || 'Pendiente'}
+                    </strong>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>CORREO INSTITUCIONAL</div>
+                    <strong style={{ fontSize: 13, color: '#1E293B' }}>
+                      {text(selectedOperativo, 'correo')}
+                    </strong>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>TELÉFONO CELULAR</div>
+                    <strong style={{ fontSize: 13, color: '#1E293B' }}>
+                      {text(selectedOperativo, 'telefono') || 'Sin registrar'}
+                    </strong>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: '#64748B', fontWeight: 600 }}>CARGO / ÁREA</div>
+                    <strong style={{ fontSize: 13, color: '#1E293B' }}>
+                      {text(selectedOperativo, 'cargo') || 'Ingeniería Biomédica'} · Operativa
+                    </strong>
+                  </div>
+                </div>
+
+                {text(selectedOperativo, 'firma_data_url') && (
+                  <div
+                    style={{
+                      padding: 10,
+                      borderRadius: 10,
+                      background: '#FFFFFF',
+                      border: '1px solid #CBD5E1',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748B', marginBottom: 4 }}>
+                      FIRMA DIGITAL REGISTRADA
+                    </div>
+                    <img
+                      src={text(selectedOperativo, 'firma_data_url')}
+                      alt="Firma profesional"
+                      style={{ maxHeight: 64, maxWidth: '100%', objectFit: 'contain', margin: '0 auto' }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Formulario para Cargar Soporte Documental en PDF */}
+              <form
+                onSubmit={handleSubirSoporte}
+                style={{
+                  padding: 18,
+                  borderRadius: 14,
+                  background: '#EBFEFF',
+                  border: '1px solid #13D3F788',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: 14.5, color: '#0A2540', fontWeight: 800 }}>
+                      Cargar Nuevo Soporte Documental (PDF)
+                    </h3>
+                    <p style={{ margin: '2px 0 0', fontSize: 12, color: '#003333' }}>
+                      Contrato, Hoja de Vida, Registro INVIMA, Certificados Metrológicos, Capacitaciones o Diplomas.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    style={{ minHeight: 30, padding: '3px 12px', fontSize: 11.5 }}
+                    onClick={() =>
+                      setModoTitulo(m => (m === 'lista' ? 'nuevo' : 'lista'))
+                    }
+                  >
+                    <Plus size={13} />{' '}
+                    {modoTitulo === 'lista'
+                      ? 'Agregar nuevo título a la lista'
+                      : 'Seleccionar de la lista existente'}
+                  </button>
+                </div>
+
+                {uploadError && <div className="portal-error">{uploadError}</div>}
+                {uploadMsg && <div className="portal-success">{uploadMsg}</div>}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr 1.2fr', gap: 12, alignItems: 'end' }}>
+                  {modoTitulo === 'lista' ? (
+                    <label className="form-field" style={{ margin: 0 }}>
+                      <span>Título del Soporte *</span>
+                      <select
+                        value={tituloSeleccionado}
+                        onChange={e => {
+                          if (e.target.value === '__NUEVO__') {
+                            setModoTitulo('nuevo')
+                          } else {
+                            setTituloSeleccionado(e.target.value)
+                          }
+                        }}
+                      >
+                        {titulosDinamicos.map(t => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                        <option value="__NUEVO__">+ Escribir un nuevo título...</option>
+                      </select>
+                    </label>
+                  ) : (
+                    <label className="form-field" style={{ margin: 0 }}>
+                      <span>Nuevo Título (Se guardará en la lista) *</span>
+                      <input
+                        value={nuevoTitulo}
+                        onChange={e => setNuevoTitulo(e.target.value)}
+                        placeholder="Ej. Curso Protección Radiológica..."
+                        required
+                      />
+                    </label>
+                  )}
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Fecha de Emisión *</span>
+                    <input
+                      type="date"
+                      value={fechaEmision}
+                      onChange={e => setFechaEmision(e.target.value)}
+                      required
+                    />
+                  </label>
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Fecha Vencimiento (Opcional)</span>
+                    <input
+                      type="date"
+                      value={fechaVencimiento}
+                      onChange={e => setFechaVencimiento(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Soporte en PDF *</span>
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      onChange={e => setArchivoPdf(e.target.files?.[0] ?? null)}
+                      style={{ padding: '6px 8px', background: '#FFFFFF' }}
+                      required
+                    />
+                  </label>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+                  <button type="submit" className="button button-primary" disabled={uploading}>
+                    <Upload size={14} />{' '}
+                    {uploading ? 'Cargando soporte PDF…' : 'Guardar Soporte en Ficha Técnica'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Listado de Soportes Documentales del Profesional */}
+              <div
+                style={{
+                  padding: 16,
+                  borderRadius: 12,
+                  background: '#FFFFFF',
+                  border: '1px solid #E2E8F0',
+                }}
+              >
+                <h3 style={{ margin: '0 0 10px', fontSize: 14.5, color: '#0A2540', fontWeight: 800 }}>
+                  Soportes Documentales Registrados ({soportesDelSeleccionado.length})
+                </h3>
+                {soportesDelSeleccionado.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: 12.5, color: '#64748B' }}>
+                    Este profesional aún no tiene soportes documentales cargados en su Ficha Técnica.
+                  </p>
+                ) : (
+                  <div className="table-scroll">
+                    <table className="records-table">
+                      <thead>
+                        <tr>
+                          <th>Título del Soporte</th>
+                          <th>Fecha de Emisión</th>
+                          <th>Fecha de Vencimiento</th>
+                          <th>Vigencia</th>
+                          <th>Archivo PDF</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {soportesDelSeleccionado.map(anx => {
+                          const venc = text(anx, 'fecha_vencimiento')
+                          const isExpired = Boolean(venc && venc < today)
+                          return (
+                            <tr key={text(anx, 'id')}>
+                              <td>
+                                <strong>{text(anx, 'titulo')}</strong>
+                              </td>
+                              <td>{dateLabel(text(anx, 'fecha_emision') || text(anx, 'creado_en').slice(0, 10))}</td>
+                              <td>{venc ? dateLabel(venc) : 'No aplica / Permanente'}</td>
+                              <td>
+                                <span
+                                  style={{
+                                    padding: '3px 9px',
+                                    borderRadius: 99,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    background: !venc
+                                      ? '#EBFEFF'
+                                      : isExpired
+                                        ? '#FEE2E2'
+                                        : '#DCFCE7',
+                                    color: !venc
+                                      ? '#007DFC'
+                                      : isExpired
+                                        ? '#B91C1C'
+                                        : '#15803D',
+                                  }}
+                                >
+                                  {!venc ? 'Permanente' : isExpired ? 'Vencido' : 'Vigente'}
+                                </span>
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', gap: 6 }}>
+                                  <a
+                                    href={text(anx, 'soporte_url')}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="button button-secondary"
+                                    style={{
+                                      minHeight: 28,
+                                      padding: '3px 10px',
+                                      fontSize: 11.5,
+                                      textDecoration: 'none',
+                                    }}
+                                  >
+                                    <ExternalLink size={13} /> Ver PDF
+                                  </a>
+                                  <button
+                                    type="button"
+                                    className="button button-secondary"
+                                    style={{ minHeight: 28, padding: '3px 8px', color: '#B91C1C' }}
+                                    onClick={() => void handleEliminarSoporte(anx)}
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

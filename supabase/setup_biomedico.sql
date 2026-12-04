@@ -48,8 +48,13 @@ create table if not exists public.perfiles_anexos (
   nombre_profesional text,
   titulo text not null,
   soporte_url text not null,
+  fecha_emision date not null default current_date,
+  fecha_vencimiento date,
   creado_en timestamptz not null default now()
 );
+
+alter table public.perfiles_anexos add column if not exists fecha_emision date not null default current_date;
+alter table public.perfiles_anexos add column if not exists fecha_vencimiento date;
 
 -- 3. Cat?logo de Sedes
 create table if not exists public.sedes (

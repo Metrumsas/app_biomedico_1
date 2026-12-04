@@ -328,6 +328,8 @@ export default function App({
             <StaffUsersModule
               data={data}
               user={user}
+              query={query}
+              onRefresh={triggerRefresh}
               onNavigateToRoles={isSuperAdmin(user) ? () => selectModule('usuarios-roles') : undefined}
             />
           )}
