@@ -13,12 +13,18 @@ const corsHeaders = {
 }
 
 function escapeHtml(value: unknown): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+  return toHtmlEntities(
+    String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;'),
+  )
+}
+
+function toHtmlEntities(str: string): string {
+  return str.replace(/[\u00A0-\u9999]/g, ch => `&#${ch.charCodeAt(0)};`)
 }
 
 function buildCorporateEmailShell(params: {
@@ -32,10 +38,11 @@ function buildCorporateEmailShell(params: {
   appUrl: string
 }): string {
   const logoUrl = `${params.appUrl}/gfr-logo-horizontal.png`
-  return `<!DOCTYPE html>
+  return toHtmlEntities(`<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(params.title)}</title>
 </head>
@@ -104,7 +111,7 @@ function buildCorporateEmailShell(params: {
     </tr>
   </table>
 </body>
-</html>`
+</html>`)
 }
 
 async function sendSmtpEmail(to: string, subject: string, html: string): Promise<boolean> {
@@ -112,9 +119,10 @@ async function sendSmtpEmail(to: string, subject: string, html: string): Promise
   const port = Number(Deno.env.get('SMTP_PORT') || 465)
   const user = Deno.env.get('SMTP_USER')
   const pass = Deno.env.get('SMTP_PASS')
-  const from =
-    Deno.env.get('SMTP_FROM') ||
-    '"González Flórez · Ingeniería Biomédica" <notificaciones@metrumsas.com>'
+  const from = {
+    name: 'Gonz\u00E1lez Fl\u00F3rez \u00B7 Ingenier\u00EDa Biom\u00E9dica',
+    address: user || 'jonathan@metrumsas.com',
+  }
 
   if (!host || !user || !pass) return false
 
@@ -124,7 +132,13 @@ async function sendSmtpEmail(to: string, subject: string, html: string): Promise
     secure: port === 465,
     auth: { user, pass },
   })
-  await transporter.sendMail({ from, to, subject, html })
+  await transporter.sendMail({
+    from,
+    to,
+    subject,
+    html,
+    encoding: 'utf-8',
+  })
   return true
 }
 

@@ -31,7 +31,7 @@ export const ESTADOS_FUNCIONAMIENTO = [
   'Fuera de servicio',
 ] as const
 
-export const TIPOS_ADQUISICION = ['Compra', 'Comodato', 'De terceros', 'Alquiler', 'Donaci?n'] as const
+export const TIPOS_ADQUISICION = ['Compra', 'Comodato', 'De terceros', 'Alquiler', 'Donación'] as const
 
 export const TIPOS_MANTENIMIENTO = ['Preventivo', 'Correctivo', 'Instalacion', 'Diagnostico', 'Baja'] as const
 
