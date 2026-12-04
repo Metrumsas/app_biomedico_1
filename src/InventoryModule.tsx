@@ -1,0 +1,1145 @@
+import { useState } from 'react'
+import {
+  Download,
+  Edit3,
+  ExternalLink,
+  Eye,
+  FilePlus2,
+  FileText,
+  Filter,
+  Package,
+  Plus,
+  QrCode,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  Wrench,
+  X,
+} from 'lucide-react'
+import {
+  CRONOGRAMAS_SUGERIDOS,
+  DEFAULT_SEDES,
+  ESTADOS_EQUIPO,
+  ESTADOS_FUNCIONAMIENTO,
+  FRECUENCIAS_MANTENIMIENTO,
+  NIVELES_RIESGO,
+  NOMBRES_EQUIPOS_CATALOGO,
+  PARAMETROS_MEDICION,
+  TIPOS_ADQUISICION,
+} from './lib/catalogs'
+import {
+  dateLabel,
+  deleteRecord,
+  qrImageUrl,
+  saveRecord,
+  text,
+  uploadBiomedicoFile,
+} from './lib/dashboard-data'
+import type { DashboardData, DataRow } from './lib/dashboard-data'
+import {
+  generarCertificadoCalibracionPdf,
+  generarHojaVidaPdf,
+  generarReporteMantenimientoPdf,
+} from './lib/biomedico-pdf'
+import { calcularProximoMantenimiento } from './lib/metrology-engine'
+import { errorMessage } from './lib/portal-api'
+import type { Profile } from './lib/portal-api'
+
+export default function InventoryModule({
+  data,
+  user,
+  query,
+  onlyInactive = false,
+  onRefresh,
+  onQuickMaintenance,
+  onQuickCalibration,
+}: {
+  data: DashboardData
+  user: Profile
+  query: string
+  onlyInactive?: boolean
+  onRefresh: () => void
+  onQuickMaintenance: (equipo: DataRow) => void
+  onQuickCalibration: (equipo: DataRow) => void
+}) {
+  const [selectedSede, setSelectedSede] = useState<string>('Todas')
+  const [selectedRiesgo, setSelectedRiesgo] = useState<string>('Todos')
+  const [selectedStatus, setSelectedStatus] = useState<string>('Todos')
+  const [modalOpen, setModalOpen] = useState(false)
+  const [editing, setEditing] = useState<DataRow | null>(null)
+  const [detailEquipo, setDetailEquipo] = useState<DataRow | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const sedesList = data.sedes.rows.length
+    ? data.sedes.rows.map(s => text(s, 'nombre'))
+    : [...DEFAULT_SEDES]
+
+  const allEquipos = data.inventario.rows.filter(r =>
+    onlyInactive ? text(r, 'estado') === 'Inactivo' : text(r, 'estado') !== 'Inactivo',
+  )
+
+  const sedeCounts = sedesList.reduce<Record<string, number>>((acc, s) => {
+    acc[s] = allEquipos.filter(e => text(e, 'sede') === s).length
+    return acc
+  }, {})
+
+  const normalizedQuery = query.trim().toLowerCase()
+  const filtered = allEquipos.filter(eq => {
+    if (selectedSede !== 'Todas' && text(eq, 'sede') !== selectedSede) return false
+    if (selectedRiesgo !== 'Todos' && text(eq, 'nivel_riesgo') !== selectedRiesgo) return false
+    if (selectedStatus !== 'Todos' && text(eq, 'status_inventario') !== selectedStatus) return false
+    if (!normalizedQuery) return true
+    return [
+      text(eq, 'codigo_interno'),
+      text(eq, 'codigo_inventario'),
+      text(eq, 'nombre'),
+      text(eq, 'marca'),
+      text(eq, 'modelo'),
+      text(eq, 'serie'),
+      text(eq, 'sede'),
+      text(eq, 'servicio'),
+      text(eq, 'registro_invima'),
+    ].some(v => v.toLowerCase().includes(normalizedQuery))
+  })
+
+  function openNew() {
+    setEditing(null)
+    setError('')
+    setModalOpen(true)
+  }
+
+  function openEdit(eq: DataRow) {
+    setEditing(eq)
+    setError('')
+    setModalOpen(true)
+  }
+
+  async function handleSaveEquipo(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const form = new FormData(e.currentTarget)
+    setBusy(true)
+    setError('')
+    try {
+      const nextNum = data.inventario.rows.length + 1
+      const codigoInventario = String(form.get('codigo_inventario') ?? '').trim() || `EB-${nextNum}`
+      const codigoInterno =
+        String(form.get('codigo_interno') ?? '').trim() || `${nextNum}A9022026`
+      const frecuencia = String(form.get('frecuencia_mantenimiento') ?? 'Cuatrimestral').trim()
+      const ultimoMant = String(form.get('ultimo_mantenimiento') ?? '').trim()
+      const proximoMant =
+        String(form.get('proximo_mantenimiento') ?? '').trim() ||
+        (ultimoMant ? calcularProximoMantenimiento(ultimoMant, frecuencia) : '')
+
+      const today = new Date().toISOString().slice(0, 10)
+      const statusInv =
+        proximoMant && proximoMant < today ? 'Red' : String(form.get('status_inventario') ?? 'Green')
+
+      const payload: DataRow = {
+        codigo_interno: codigoInterno,
+        codigo_inventario: codigoInventario,
+        nombre: String(form.get('nombre') ?? '').trim().toUpperCase(),
+        marca: String(form.get('marca') ?? 'No registra').trim(),
+        modelo: String(form.get('modelo') ?? 'No registra').trim(),
+        serie: String(form.get('serie') ?? 'No registra').trim(),
+        nivel_riesgo: String(form.get('nivel_riesgo') ?? 'I').trim(),
+        registro_invima: String(form.get('registro_invima') ?? 'No aplica').trim(),
+        sede: String(form.get('sede') ?? 'Principal').trim(),
+        servicio: String(form.get('servicio') ?? 'CONSULTORIO 1').trim(),
+        localizacion: String(form.get('localizacion') ?? '').trim(),
+        accesorios: String(form.get('accesorios') ?? '').trim(),
+        generalidades: String(form.get('generalidades') ?? '').trim(),
+        frecuencia_mantenimiento: frecuencia,
+        meses_mantenimiento: String(form.get('meses_mantenimiento') ?? 'Enero, Mayo, Septiembre').trim(),
+        frecuencia_calibracion: String(form.get('frecuencia_calibracion') ?? 'No aplica').trim(),
+        meses_calibracion: String(form.get('meses_calibracion') ?? 'No aplica').trim(),
+        parametro_medir: String(form.get('parametro_medir') ?? 'No aplica').trim(),
+        estado: String(form.get('estado') ?? 'Activo').trim(),
+        vida_util: Number(form.get('vida_util') ?? 5),
+        fecha_instalacion: String(form.get('fecha_instalacion') ?? '').trim() || null,
+        tipo_adquisicion: String(form.get('tipo_adquisicion') ?? 'Compra').trim(),
+        ultimo_mantenimiento: ultimoMant || null,
+        proximo_mantenimiento: proximoMant || null,
+        status_inventario: statusInv,
+        estado_funcionamiento: String(form.get('estado_funcionamiento') ?? 'Normal funcionamiento').trim(),
+        qr_code: codigoInterno,
+        creado_por_correo: user.correo,
+      }
+
+      const saved = await saveRecord('inventario', payload, editing ? text(editing, 'id') : undefined)
+      setModalOpen(false)
+      if (detailEquipo && editing && text(detailEquipo, 'id') === text(editing, 'id')) {
+        setDetailEquipo(saved)
+      }
+      onRefresh()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDelete(eq: DataRow) {
+    if (!window.confirm(`¿Eliminar el equipo ${text(eq, 'nombre')} (${text(eq, 'codigo_inventario')})?`)) return
+    try {
+      await deleteRecord('inventario', text(eq, 'id'))
+      if (detailEquipo && text(detailEquipo, 'id') === text(eq, 'id')) {
+        setDetailEquipo(null)
+      }
+      onRefresh()
+    } catch (err) {
+      alert(errorMessage(err))
+    }
+  }
+
+  function exportCsv() {
+    const headers = [
+      'Codigo_Interno',
+      'Inventario',
+      'Nombre',
+      'Marca',
+      'Modelo',
+      'Serie',
+      'Riesgo',
+      'INVIMA',
+      'Sede',
+      'Servicio',
+      'Frecuencia_Mant',
+      'Meses_Mant',
+      'Frecuencia_Cal',
+      'Parametro',
+      'Estado',
+      'Funcionamiento',
+      'Ultimo_Mant',
+      'Proximo_Mant',
+    ]
+    const csvRows = [
+      headers.join(','),
+      ...filtered.map(r =>
+        [
+          text(r, 'codigo_interno'),
+          text(r, 'codigo_inventario'),
+          text(r, 'nombre'),
+          text(r, 'marca'),
+          text(r, 'modelo'),
+          text(r, 'serie'),
+          text(r, 'nivel_riesgo'),
+          text(r, 'registro_invima'),
+          text(r, 'sede'),
+          text(r, 'servicio'),
+          text(r, 'frecuencia_mantenimiento'),
+          text(r, 'meses_mantenimiento'),
+          text(r, 'frecuencia_calibracion'),
+          text(r, 'parametro_medir'),
+          text(r, 'estado'),
+          text(r, 'estado_funcionamiento'),
+          text(r, 'ultimo_mantenimiento'),
+          text(r, 'proximo_mantenimiento'),
+        ]
+          .map(val => `"${String(val).replaceAll('"', '""')}"`)
+          .join(','),
+      ),
+    ]
+    const blob = new Blob(['\uFEFF' + csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `Inventario_Biomedico_${selectedSede}_${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {/* Selector de Sedes estilo AppSheet Tree */}
+      <section className="panel" style={{ padding: '16px 20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 17 }}>
+              {onlyInactive ? 'Equipos Biomédicos Inactivos / Dados de Baja' : 'Inventario General de Equipos Biomédicos por Sede'}
+            </h2>
+            <p style={{ margin: '3px 0 0', color: '#64748b', fontSize: 12.5 }}>
+              Selecciona una sede para filtrar consultorios y servicios, descargar hojas de vida PDF o consultar códigos QR.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="button button-secondary" onClick={exportCsv}>
+              <Download size={15} /> Exportar Excel (CSV)
+            </button>
+            <button className="button button-primary" onClick={openNew}>
+              <Plus size={15} /> Registrar Equipo Biomédico
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setSelectedSede('Todas')}
+            style={{
+              padding: '7px 13px',
+              borderRadius: 8,
+              border: selectedSede === 'Todas' ? '1px solid #1089FE' : '1px solid #e2e8f0',
+              background: selectedSede === 'Todas' ? '#EBFEFF' : '#fff',
+              color: selectedSede === 'Todas' ? '#007DFC' : '#334155',
+              fontWeight: 600,
+              fontSize: 12.5,
+              cursor: 'pointer',
+            }}
+          >
+            Todas ({allEquipos.length})
+          </button>
+          {sedesList.map(sede => (
+            <button
+              key={sede}
+              type="button"
+              onClick={() => setSelectedSede(sede)}
+              style={{
+                padding: '7px 13px',
+                borderRadius: 8,
+                border: selectedSede === sede ? '1px solid #1089FE' : '1px solid #e2e8f0',
+                background: selectedSede === sede ? '#EBFEFF' : '#fff',
+                color: selectedSede === sede ? '#007DFC' : '#334155',
+                fontWeight: 600,
+                fontSize: 12.5,
+                cursor: 'pointer',
+              }}
+            >
+              {sede} <span style={{ opacity: 0.7 }}>({sedeCounts[sede] ?? 0})</span>
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', gap: 12, marginTop: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span style={{ fontSize: 12, color: '#64748b', display: 'flex', alignItems: 'center', gap: 5 }}>
+            <Filter size={13} /> Filtros rápidos:
+          </span>
+          <select
+            value={selectedRiesgo}
+            onChange={e => setSelectedRiesgo(e.target.value)}
+            style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12.5, background: '#fff' }}
+          >
+            <option value="Todos">Nivel de riesgo: Todos</option>
+            {NIVELES_RIESGO.map(r => (
+              <option key={r} value={r}>
+                Clase {r}
+              </option>
+            ))}
+          </select>
+          <select
+            value={selectedStatus}
+            onChange={e => setSelectedStatus(e.target.value)}
+            style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12.5, background: '#fff' }}
+          >
+            <option value="Todos">Semáforo: Todos</option>
+            <option value="Green">Al día (Verde)</option>
+            <option value="Red">Pendiente / Vencido (Rojo)</option>
+          </select>
+        </div>
+      </section>
+
+      {/* Tabla principal de equipos */}
+      <section className="panel records-panel">
+        <div className="records-toolbar">
+          <div>
+            <h2>Listado de Equipos ({filtered.length})</h2>
+            <p>Haz clic en cualquier equipo para abrir su Hoja de Vida completa, Anexos, QR, Reportes y Certificados.</p>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table className="records-table">
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Activo / Código</th>
+                <th>Nombre del Equipo</th>
+                <th>Marca / Modelo / Serie</th>
+                <th>Riesgo / INVIMA</th>
+                <th>Sede / Servicio</th>
+                <th>Próximo Mant.</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(eq => {
+                const eqId = text(eq, 'id')
+                const eqCode = text(eq, 'codigo_interno')
+                const isRed = text(eq, 'status_inventario') === 'Red'
+                return (
+                  <tr key={eqId} style={{ cursor: 'pointer' }} onClick={() => setDetailEquipo(eq)}>
+                    <td>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '3px 9px',
+                          borderRadius: 99,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          background: isRed ? '#fee2e2' : '#dcfce7',
+                          color: isRed ? '#b91c1c' : '#15803d',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: 99,
+                            background: isRed ? '#ef4444' : '#22c55e',
+                          }}
+                        />
+                        {text(eq, 'estado_funcionamiento') || 'Activo'}
+                      </span>
+                    </td>
+                    <td>
+                      <strong>{text(eq, 'codigo_inventario')}</strong>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>{eqCode}</div>
+                    </td>
+                    <td>
+                      <strong>{text(eq, 'nombre')}</strong>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        {text(eq, 'frecuencia_mantenimiento')} · Cal: {text(eq, 'frecuencia_calibracion')}
+                      </div>
+                    </td>
+                    <td>
+                      <div>{text(eq, 'marca')} · {text(eq, 'modelo')}</div>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>S/N: {text(eq, 'serie')}</div>
+                    </td>
+                    <td>
+                      <span
+                        style={{
+                          padding: '2px 7px',
+                          borderRadius: 5,
+                          background: '#f1f5f9',
+                          fontWeight: 700,
+                          fontSize: 11,
+                        }}
+                      >
+                        {text(eq, 'nivel_riesgo')}
+                      </span>
+                      <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{text(eq, 'registro_invima')}</div>
+                    </td>
+                    <td>
+                      <strong>{text(eq, 'sede')}</strong>
+                      <div style={{ fontSize: 11.5, color: '#475569' }}>{text(eq, 'servicio')}</div>
+                    </td>
+                    <td>
+                      <div>{dateLabel(text(eq, 'proximo_mantenimiento'))}</div>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>{text(eq, 'meses_mantenimiento')}</div>
+                    </td>
+                    <td onClick={e => e.stopPropagation()}>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="button button-secondary"
+                          title="Ver Hoja de Vida y Anexos"
+                          style={{ padding: '5px 8px', minHeight: 30 }}
+                          onClick={() => setDetailEquipo(eq)}
+                        >
+                          <Eye size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-secondary"
+                          title="Descargar Hoja de Vida PDF"
+                          style={{ padding: '5px 8px', minHeight: 30 }}
+                          onClick={() => {
+                            const reps = data.reportesMantenimiento.rows.filter(
+                              r => text(r, 'inventario_id') === eqId || text(r, 'codigo_interno') === eqCode,
+                            )
+                            const cals = data.calibraciones.rows.filter(
+                              c => text(c, 'inventario_id') === eqId || text(c, 'codigo_interno') === eqCode,
+                            )
+                            const anx = data.inventarioAnexos.rows.filter(
+                              a => text(a, 'inventario_id') === eqId || text(a, 'codigo_interno') === eqCode,
+                            )
+                            generarHojaVidaPdf(eq, reps, cals, anx)
+                          }}
+                        >
+                          <FileText size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-secondary"
+                          title="Editar equipo"
+                          style={{ padding: '5px 8px', minHeight: 30 }}
+                          onClick={() => openEdit(eq)}
+                        >
+                          <Edit3 size={14} />
+                        </button>
+                        {user.rol === 'ti' && (
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            title="Eliminar equipo"
+                            style={{ padding: '5px 8px', minHeight: 30, color: '#b91c1c' }}
+                            onClick={() => void handleDelete(eq)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        {!filtered.length && (
+          <div className="empty-state">
+            <Package size={24} />
+            <strong>No hay equipos biomédicos registrados con este filtro</strong>
+            <p style={{ margin: '4px 0 12px', fontSize: 12.5, color: '#64748b' }}>
+              Haz clic en &ldquo;Registrar Equipo Biomédico&rdquo; para crear el primer activo con su Hoja de Vida y código QR.
+            </p>
+            <button className="button button-primary" onClick={openNew}>
+              <Plus size={15} /> Registrar Equipo Biomédico
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Modal de Detalle (Inventario_Detail de AppSheet con Anexos, Reportes, Certificados y QR) */}
+      {detailEquipo && (
+        <EquipmentDetailDrawer
+          equipo={detailEquipo}
+          data={data}
+          user={user}
+          onClose={() => setDetailEquipo(null)}
+          onEdit={() => {
+            openEdit(detailEquipo)
+          }}
+          onRefresh={onRefresh}
+          onQuickMaintenance={() => {
+            const eq = detailEquipo
+            setDetailEquipo(null)
+            onQuickMaintenance(eq)
+          }}
+          onQuickCalibration={() => {
+            const eq = detailEquipo
+            setDetailEquipo(null)
+            onQuickCalibration(eq)
+          }}
+        />
+      )}
+
+      {/* Modal de Creación / Edición de Equipo */}
+      {modalOpen && (
+        <div className="record-dialog-backdrop" role="dialog" aria-modal="true">
+          <div className="record-dialog" style={{ maxWidth: 840, width: '95%' }}>
+            <header className="record-dialog-header">
+              <div>
+                <h2>{editing ? `Editar Equipo · ${text(editing, 'nombre')}` : 'Registrar Nuevo Equipo Biomédico'}</h2>
+                <p>Completa la ficha técnica, ubicación, frecuencias y generalidades para su Hoja de Vida.</p>
+              </div>
+              <button type="button" className="icon-button" onClick={() => setModalOpen(false)}>
+                <X size={18} />
+              </button>
+            </header>
+            <form onSubmit={handleSaveEquipo} className="record-dialog-body" style={{ maxHeight: '78vh', overflowY: 'auto' }}>
+              {error && <div className="portal-error">{error}</div>}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+                <label className="form-field">
+                  <span>Código Inventario (Ej. EB-1) *</span>
+                  <input
+                    name="codigo_inventario"
+                    defaultValue={text(editing, 'codigo_inventario') || `EB-${data.inventario.rows.length + 1}`}
+                    required
+                  />
+                </label>
+                <label className="form-field">
+                  <span>Código Interno / QR *</span>
+                  <input
+                    name="codigo_interno"
+                    defaultValue={text(editing, 'codigo_interno') || `${data.inventario.rows.length + 1}A9022026`}
+                    required
+                  />
+                </label>
+                <label className="form-field">
+                  <span>Nivel de Riesgo INVIMA *</span>
+                  <select name="nivel_riesgo" defaultValue={text(editing, 'nivel_riesgo') || 'I'}>
+                    {NIVELES_RIESGO.map(r => (
+                      <option key={r} value={r}>
+                        Clase {r}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-field" style={{ gridColumn: 'span 2' }}>
+                  <span>Nombre del Equipo Biomédico *</span>
+                  <input
+                    name="nombre"
+                    list="catalogo-nombres-eq"
+                    defaultValue={text(editing, 'nombre')}
+                    placeholder="Ej. MONITOR DE SIGNOS VITALES"
+                    required
+                  />
+                  <datalist id="catalogo-nombres-eq">
+                    {NOMBRES_EQUIPOS_CATALOGO.map(n => (
+                      <option key={n} value={n} />
+                    ))}
+                  </datalist>
+                </label>
+                <label className="form-field">
+                  <span>Registro Sanitario INVIMA</span>
+                  <input name="registro_invima" defaultValue={text(editing, 'registro_invima') || 'No aplica'} />
+                </label>
+                <label className="form-field">
+                  <span>Marca *</span>
+                  <input name="marca" defaultValue={text(editing, 'marca') || 'No registra'} required />
+                </label>
+                <label className="form-field">
+                  <span>Modelo *</span>
+                  <input name="modelo" defaultValue={text(editing, 'modelo') || 'No registra'} required />
+                </label>
+                <label className="form-field">
+                  <span>Número de Serie *</span>
+                  <input name="serie" defaultValue={text(editing, 'serie') || 'No registra'} required />
+                </label>
+                <label className="form-field">
+                  <span>Sede *</span>
+                  <select name="sede" defaultValue={text(editing, 'sede') || 'Principal'}>
+                    {sedesList.map(s => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-field">
+                  <span>Servicio / Área *</span>
+                  <input
+                    name="servicio"
+                    defaultValue={text(editing, 'servicio') || 'CONSULTORIO 1'}
+                    placeholder="Ej. CONSULTORIO 1, LABORATORIO..."
+                    required
+                  />
+                </label>
+                <label className="form-field">
+                  <span>Localización específica</span>
+                  <input name="localizacion" defaultValue={text(editing, 'localizacion')} placeholder="Piso / Cubículo" />
+                </label>
+                <label className="form-field">
+                  <span>Frecuencia Mantenimiento *</span>
+                  <select
+                    name="frecuencia_mantenimiento"
+                    defaultValue={text(editing, 'frecuencia_mantenimiento') || 'Cuatrimestral'}
+                  >
+                    {FRECUENCIAS_MANTENIMIENTO.map(f => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-field">
+                  <span>Meses de Cronograma *</span>
+                  <input
+                    name="meses_mantenimiento"
+                    list="cronogramas-list"
+                    defaultValue={text(editing, 'meses_mantenimiento') || 'Enero, Mayo, Septiembre'}
+                    required
+                  />
+                  <datalist id="cronogramas-list">
+                    {CRONOGRAMAS_SUGERIDOS.map(c => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
+                </label>
+                <label className="form-field">
+                  <span>Frecuencia Calibración</span>
+                  <select name="frecuencia_calibracion" defaultValue={text(editing, 'frecuencia_calibracion') || 'No aplica'}>
+                    <option value="No aplica">No aplica</option>
+                    <option value="Anual">Anual</option>
+                    <option value="Semestral">Semestral</option>
+                  </select>
+                </label>
+                <label className="form-field">
+                  <span>Parámetro Metrológico a Medir</span>
+                  <select name="parametro_medir" defaultValue={text(editing, 'parametro_medir') || 'No aplica'}>
+                    {PARAMETROS_MEDICION.map(p => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-field">
+                  <span>Último Mantenimiento</span>
+                  <input type="date" name="ultimo_mantenimiento" defaultValue={text(editing, 'ultimo_mantenimiento')} />
+                </label>
+                <label className="form-field">
+                  <span>Próximo Mantenimiento</span>
+                  <input type="date" name="proximo_mantenimiento" defaultValue={text(editing, 'proximo_mantenimiento')} />
+                </label>
+                <label className="form-field">
+                  <span>Estado del Activo</span>
+                  <select name="estado" defaultValue={text(editing, 'estado') || 'Activo'}>
+                    {ESTADOS_EQUIPO.map(e => (
+                      <option key={e} value={e}>
+                        {e}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-field">
+                  <span>Estado de Funcionamiento</span>
+                  <select
+                    name="estado_funcionamiento"
+                    defaultValue={text(editing, 'estado_funcionamiento') || 'Normal funcionamiento'}
+                  >
+                    {ESTADOS_FUNCIONAMIENTO.map(ef => (
+                      <option key={ef} value={ef}>
+                        {ef}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-field">
+                  <span>Tipo de Adquisición</span>
+                  <select name="tipo_adquisicion" defaultValue={text(editing, 'tipo_adquisicion') || 'Compra'}>
+                    {TIPOS_ADQUISICION.map(ta => (
+                      <option key={ta} value={ta}>
+                        {ta}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="form-field">
+                  <span>Fecha de Instalación</span>
+                  <input type="date" name="fecha_instalacion" defaultValue={text(editing, 'fecha_instalacion')} />
+                </label>
+                <label className="form-field">
+                  <span>Vida Útil (Años)</span>
+                  <input type="number" name="vida_util" defaultValue={text(editing, 'vida_util') || '5'} min={1} max={30} />
+                </label>
+              </div>
+
+              <label className="form-field" style={{ marginTop: 10 }}>
+                <span>Accesorios y Componentes</span>
+                <input
+                  name="accesorios"
+                  defaultValue={text(editing, 'accesorios')}
+                  placeholder="Ej. Cable de poder, brazalete adulto, sensor SpO2..."
+                />
+              </label>
+
+              <label className="form-field" style={{ marginTop: 10 }}>
+                <span>Generalidades (Función, cuidados, limpieza y rutina preventiva)</span>
+                <textarea
+                  name="generalidades"
+                  rows={4}
+                  defaultValue={
+                    text(editing, 'generalidades') ||
+                    '1. FUNCIÓN DEL EQUIPO: Dispositivo biomédico para asistencia clínica.\n2. CUIDADOS GENERALES: Mantener en superficie estable y libre de humedad.\n3. LIMPIEZA Y DESINFECCIÓN: Paño suave con desinfectante de amonio cuaternario.'
+                  }
+                />
+              </label>
+
+              <footer className="record-dialog-footer" style={{ marginTop: 16 }}>
+                <button type="button" className="button button-secondary" onClick={() => setModalOpen(false)}>
+                  Cancelar
+                </button>
+                <button type="submit" className="button button-primary" disabled={busy}>
+                  {busy ? 'Guardando…' : editing ? 'Guardar Cambios' : 'Registrar Equipo'}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function EquipmentDetailDrawer({
+  equipo,
+  data,
+  user,
+  onClose,
+  onEdit,
+  onRefresh,
+  onQuickMaintenance,
+  onQuickCalibration,
+}: {
+  equipo: DataRow
+  data: DashboardData
+  user: Profile
+  onClose: () => void
+  onEdit: () => void
+  onRefresh: () => void
+  onQuickMaintenance: () => void
+  onQuickCalibration: () => void
+}) {
+  const [tipoAnexo, setTipoAnexo] = useState('INVIMA')
+  const [urlAnexo, setUrlAnexo] = useState('')
+  const [uploading, setUploading] = useState(false)
+
+  const eqId = text(equipo, 'id')
+  const eqCode = text(equipo, 'codigo_interno')
+
+  const reportes = data.reportesMantenimiento.rows.filter(
+    r => text(r, 'inventario_id') === eqId || text(r, 'codigo_interno') === eqCode,
+  )
+  const calibraciones = data.calibraciones.rows.filter(
+    c => text(c, 'inventario_id') === eqId || text(c, 'codigo_interno') === eqCode,
+  )
+  const anexos = data.inventarioAnexos.rows.filter(
+    a => text(a, 'inventario_id') === eqId || text(a, 'codigo_interno') === eqCode,
+  )
+  const solicitudes = data.solicitudes.rows.filter(
+    s => text(s, 'inventario_id') === eqId || text(s, 'codigo_interno') === eqCode,
+  )
+  const repuestos = data.repuestosCotizar.rows.filter(
+    r => text(r, 'inventario_id') === eqId || text(r, 'codigo_interno') === eqCode,
+  )
+
+  async function handleAddAnexo(e: React.FormEvent) {
+    e.preventDefault()
+    if (!urlAnexo.trim()) return
+    setUploading(true)
+    try {
+      await saveRecord('inventarioAnexos', {
+        inventario_id: eqId,
+        codigo_interno: eqCode,
+        equipo_nombre: text(equipo, 'nombre'),
+        tipo_anexo: tipoAnexo,
+        soporte_url: urlAnexo.trim(),
+        usuario_correo: user.correo,
+      })
+      setUrlAnexo('')
+      onRefresh()
+    } catch (err) {
+      alert(errorMessage(err))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  async function handleUploadFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploading(true)
+    try {
+      const publicUrl = await uploadBiomedicoFile(`anexos/${eqCode}`, file)
+      await saveRecord('inventarioAnexos', {
+        inventario_id: eqId,
+        codigo_interno: eqCode,
+        equipo_nombre: text(equipo, 'nombre'),
+        tipo_anexo: tipoAnexo,
+        soporte_url: publicUrl,
+        usuario_correo: user.correo,
+      })
+      onRefresh()
+    } catch (err) {
+      alert(errorMessage(err))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  return (
+    <div className="record-dialog-backdrop" role="dialog" aria-modal="true">
+      <div className="record-dialog" style={{ maxWidth: 960, width: '96%' }}>
+        <header className="record-dialog-header">
+          <div>
+            <h2>
+              {text(equipo, 'nombre')} · <span style={{ color: '#1089FE' }}>{text(equipo, 'codigo_inventario')}</span>
+            </h2>
+            <p>
+              Código Interno: <strong>{eqCode}</strong> · Sede: <strong>{text(equipo, 'sede')}</strong> · Servicio:{' '}
+              <strong>{text(equipo, 'servicio')}</strong>
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => generarHojaVidaPdf(equipo, reportes, calibraciones, anexos)}
+            >
+              <FileText size={15} /> Hoja de Vida PDF
+            </button>
+            <button type="button" className="button button-secondary" onClick={onEdit}>
+              <Edit3 size={15} /> Editar
+            </button>
+            <button type="button" className="icon-button" onClick={onClose}>
+              <X size={18} />
+            </button>
+          </div>
+        </header>
+
+        <div className="record-dialog-body" style={{ maxHeight: '80vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {/* Resumen Superior + QR */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr auto',
+              gap: 16,
+              padding: 16,
+              background: '#f8fafc',
+              borderRadius: 10,
+              border: '1px solid #e2e8f0',
+              alignItems: 'center',
+            }}
+          >
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
+              <div>
+                <div style={{ fontSize: 11, color: '#64748b' }}>MARCA / MODELO</div>
+                <strong>
+                  {text(equipo, 'marca')} · {text(equipo, 'modelo')}
+                </strong>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: '#64748b' }}>SERIE</div>
+                <strong>{text(equipo, 'serie')}</strong>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: '#64748b' }}>RIESGO / INVIMA</div>
+                <strong>
+                  Clase {text(equipo, 'nivel_riesgo')} · {text(equipo, 'registro_invima')}
+                </strong>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: '#64748b' }}>FRECUENCIA MANTENIMIENTO</div>
+                <strong>
+                  {text(equipo, 'frecuencia_mantenimiento')} ({text(equipo, 'meses_mantenimiento')})
+                </strong>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: '#64748b' }}>ÚLTIMO / PRÓXIMO MANT.</div>
+                <strong>
+                  {dateLabel(text(equipo, 'ultimo_mantenimiento'))} → {dateLabel(text(equipo, 'proximo_mantenimiento'))}
+                </strong>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: '#64748b' }}>CALIBRACIÓN / PARÁMETRO</div>
+                <strong>
+                  {text(equipo, 'frecuencia_calibracion')} ({text(equipo, 'parametro_medir')})
+                </strong>
+              </div>
+            </div>
+
+            <div style={{ textAlign: 'center', padding: '6px 10px', background: '#fff', borderRadius: 8, border: '1px solid #cbd5e1' }}>
+              <img src={qrImageUrl(eqCode, 110)} alt="QR Equipo" style={{ width: 92, height: 92, display: 'block', margin: '0 auto' }} />
+              <a
+                href={`/equipo-qr?codigo=${encodeURIComponent(eqCode)}`}
+                target="_blank"
+                rel="noreferrer"
+                style={{ fontSize: 11, color: '#1089FE', textDecoration: 'none', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3, marginTop: 4 }}
+              >
+                <QrCode size={12} /> Vista QR pública
+              </a>
+            </div>
+          </div>
+
+          {/* Botones de Acción Directa */}
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button type="button" className="button button-primary" onClick={onQuickMaintenance}>
+              <Wrench size={15} /> Registrar Mantenimiento a este Equipo
+            </button>
+            <button type="button" className="button button-secondary" onClick={onQuickCalibration}>
+              <ShieldCheck size={15} /> Registrar Certificado de Calibración
+            </button>
+          </div>
+
+          {/* Generalidades */}
+          {text(equipo, 'generalidades') && (
+            <div style={{ padding: 14, borderRadius: 8, border: '1px solid #e2e8f0', background: '#fff' }}>
+              <strong style={{ fontSize: 12, color: '#334155', display: 'block', marginBottom: 6 }}>
+                GENERALIDADES Y RUTINA DEL EQUIPO
+              </strong>
+              <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-line', color: '#475569' }}>
+                {text(equipo, 'generalidades')}
+              </p>
+            </div>
+          )}
+
+          {/* Sección 1: Anexos del Equipo (INVIMA, Manual, Ficha Técnica, Certificado) */}
+          <div style={{ padding: 14, borderRadius: 8, border: '1px solid #e2e8f0', background: '#fff' }}>
+            <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>
+              Anexos del Equipo ({anexos.length}) · INVIMA, Manuales y Certificados
+            </h3>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+              <select
+                value={tipoAnexo}
+                onChange={e => setTipoAnexo(e.target.value)}
+                style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12.5 }}
+              >
+                <option value="INVIMA">Registro Sanitario INVIMA</option>
+                <option value="MANUAL - FICHA TECNICA">MANUAL - FICHA TÉCNICA</option>
+                <option value="Certificado de calibracion">Certificado de Calibración</option>
+                <option value="Guia rapida">Guía Rápida de Uso</option>
+                <option value="Factura / Comodato">Soporte de Adquisición / Comodato</option>
+              </select>
+              <input
+                value={urlAnexo}
+                onChange={e => setUrlAnexo(e.target.value)}
+                placeholder="Pegar URL del documento o subir PDF..."
+                style={{ flex: 1, minWidth: 200, padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12.5 }}
+              />
+              <button type="button" className="button button-secondary" disabled={uploading} onClick={handleAddAnexo}>
+                <FilePlus2 size={14} /> Agregar enlace
+              </button>
+              <label className="button button-secondary" style={{ cursor: 'pointer', margin: 0 }}>
+                <Upload size={14} /> {uploading ? 'Subiendo…' : 'Subir archivo PDF'}
+                <input type="file" accept=".pdf,image/*" hidden onChange={handleUploadFile} />
+              </label>
+            </div>
+            {anexos.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>Sin anexos cargados aún.</p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {anexos.map(a => (
+                  <div
+                    key={text(a, 'id')}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '8px 12px',
+                      background: '#f8fafc',
+                      borderRadius: 6,
+                      border: '1px solid #e2e8f0',
+                    }}
+                  >
+                    <div>
+                      <strong>{text(a, 'tipo_anexo')}</strong>
+                      <span style={{ fontSize: 11.5, color: '#64748b', marginLeft: 8 }}>
+                        ({dateLabel(text(a, 'creado_en').slice(0, 10))})
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <a
+                        href={text(a, 'soporte_url')}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="button button-secondary"
+                        style={{ minHeight: 28, padding: '3px 10px', fontSize: 12, textDecoration: 'none' }}
+                      >
+                        <ExternalLink size={13} /> Abrir Soporte
+                      </a>
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        style={{ minHeight: 28, padding: '3px 8px', color: '#b91c1c' }}
+                        onClick={async () => {
+                          await deleteRecord('inventarioAnexos', text(a, 'id'))
+                          onRefresh()
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Sección 2: Historial de Reportes de Servicio */}
+          <div style={{ padding: 14, borderRadius: 8, border: '1px solid #e2e8f0', background: '#fff' }}>
+            <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>Reportes de Servicio de Mantenimiento ({reportes.length})</h3>
+            {reportes.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>Sin reportes de mantenimiento para este equipo.</p>
+            ) : (
+              <table className="records-table">
+                <thead>
+                  <tr>
+                    <th>N.º Reporte</th>
+                    <th>Fecha</th>
+                    <th>Tipo</th>
+                    <th>Estado Final</th>
+                    <th>Próximo Mant.</th>
+                    <th>PDF</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reportes.map(r => (
+                    <tr key={text(r, 'id')}>
+                      <td><strong>{text(r, 'numero_reporte')}</strong></td>
+                      <td>{dateLabel(text(r, 'fecha_ejecucion'))}</td>
+                      <td>{text(r, 'tipo_mantenimiento')}</td>
+                      <td>{text(r, 'estado_final_equipo')}</td>
+                      <td>{dateLabel(text(r, 'proximo_mantenimiento'))}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="button button-secondary"
+                          style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5 }}
+                          onClick={() => generarReporteMantenimientoPdf(r)}
+                        >
+                          <FileText size={13} /> PDF
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Sección 3: Certificados de Calibración */}
+          <div style={{ padding: 14, borderRadius: 8, border: '1px solid #e2e8f0', background: '#fff' }}>
+            <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>Certificados de Calibración ({calibraciones.length})</h3>
+            {calibraciones.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>Sin certificados de calibración registrados.</p>
+            ) : (
+              <table className="records-table">
+                <thead>
+                  <tr>
+                    <th>Certificado</th>
+                    <th>Fecha</th>
+                    <th>Variable</th>
+                    <th>Resultado</th>
+                    <th>PDF</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {calibraciones.map(c => (
+                    <tr key={text(c, 'id')}>
+                      <td><strong>{text(c, 'numero_certificado')}</strong></td>
+                      <td>{dateLabel(text(c, 'fecha'))}</td>
+                      <td>{text(c, 'variable_metrologica')}</td>
+                      <td>{text(c, 'status')}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="button button-secondary"
+                          style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5 }}
+                          onClick={() => generarCertificadoCalibracionPdf(c)}
+                        >
+                          <FileText size={13} /> Certificado PDF
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Sección 4: Solicitudes y Repuestos Asociados */}
+          {(solicitudes.length > 0 || repuestos.length > 0) && (
+            <div style={{ padding: 14, borderRadius: 8, border: '1px solid #e2e8f0', background: '#fff' }}>
+              <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>
+                Solicitudes ({solicitudes.length}) y Repuestos Requeridos ({repuestos.length})
+              </h3>
+              {solicitudes.map(s => (
+                <div key={text(s, 'id')} style={{ fontSize: 12.5, marginBottom: 4 }}>
+                  • Ticket <strong>{text(s, 'radicado')}</strong> ({text(s, 'estado')}): {text(s, 'descripcion_falla')}
+                </div>
+              ))}
+              {repuestos.map(rp => (
+                <div key={text(rp, 'id')} style={{ fontSize: 12.5, marginBottom: 4 }}>
+                  • Repuesto: <strong>{text(rp, 'descripcion')}</strong> ({text(rp, 'referencia')}) — Cant: {text(rp, 'cantidad')} [{text(rp, 'estado')}]
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

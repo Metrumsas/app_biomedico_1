@@ -1,0 +1,334 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  AlertTriangle,
+  BookOpen,
+  CalendarClock,
+  CalendarDays,
+  ClipboardList,
+  FileText,
+  Gauge,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Package,
+  PowerOff,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  UsersRound,
+  Wrench,
+  X,
+} from 'lucide-react'
+import './App.css'
+import './RecordDialog.css'
+import { emptyData, loadSource, sources } from './lib/dashboard-data'
+import type { DashboardData, DataRow, Source } from './lib/dashboard-data'
+import type { Profile } from './lib/portal-api'
+import { roleLabels } from './lib/roles'
+import DashboardOverview from './DashboardOverview'
+import InventoryModule from './InventoryModule'
+import MaintenanceModule from './MaintenanceModule'
+import CalibrationModule from './CalibrationModule'
+import ScheduleModule from './ScheduleModule'
+import {
+  CatalogsModule,
+  DocumentsAndActivitiesModule,
+  RequestsModule,
+  SparePartsModule,
+  StaffUsersModule,
+  TraceabilityModule,
+} from './OperationalModules'
+
+const modules = [
+  { id: 'dashboard', label: 'Resumen general', icon: LayoutDashboard },
+  { id: 'mantenimiento', label: 'Mantenimiento', icon: Wrench },
+  { id: 'calibracion', label: 'Calibración', icon: Gauge },
+  { id: 'solicitudes', label: 'Solicitudes', icon: AlertTriangle },
+  { id: 'inventario', label: 'Inventario', icon: Package },
+  { id: 'inactivos', label: 'Inactivos', icon: PowerOff },
+  { id: 'cronograma', label: 'Cronograma', icon: CalendarDays },
+  { id: 'proximos', label: 'Próximos', icon: CalendarClock },
+  { id: 'repuestos', label: 'Repuestos', icon: ClipboardList },
+  { id: 'trazabilidades', label: 'Trazabilidades', icon: ShieldCheck },
+  { id: 'variables', label: 'Variables metrológicas', icon: Gauge },
+  { id: 'rutinas', label: 'Rutinas de mantenimiento', icon: FileText },
+  { id: 'informacion', label: 'Información y plan', icon: BookOpen },
+  { id: 'personal', label: 'Personal y roles', icon: UsersRound },
+] as const
+
+type ModuleId = (typeof modules)[number]['id']
+
+const pathFor = (id: ModuleId) => (id === 'dashboard' ? '/dashboard' : `/dashboard/${id}`)
+
+function resolveInitialModule(): ModuleId {
+  const found = modules.find(m => pathFor(m.id) === window.location.pathname)
+  return found ? found.id : 'dashboard'
+}
+
+export default function App({
+  user,
+  onSignOut,
+}: {
+  user: Profile
+  onSignOut: () => void
+}) {
+  const [active, setActive] = useState<ModuleId>(resolveInitialModule)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [data, setData] = useState<DashboardData>(emptyData)
+  const [loading, setLoading] = useState(true)
+  const [refreshTick, setRefreshTick] = useState(0)
+  const [preselectedEquipo, setPreselectedEquipo] = useState<DataRow | null>(null)
+
+  const selectModule = useCallback((id: ModuleId) => {
+    window.history.pushState({}, '', pathFor(id))
+    setActive(id)
+    setSidebarOpen(false)
+  }, [])
+
+  useEffect(() => {
+    const onPop = () => setActive(resolveInitialModule())
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    const keys = Object.keys(sources) as Source[]
+    void Promise.all(keys.map(async k => [k, await loadSource(k, controller.signal)] as const)).then(entries => {
+      if (controller.signal.aborted) return
+      const next = emptyData()
+      for (const [k, state] of entries) {
+        next[k] = state
+      }
+      setData(next)
+      setLoading(false)
+    })
+    return () => controller.abort()
+  }, [refreshTick])
+
+  const triggerRefresh = useCallback(() => {
+    setRefreshTick(t => t + 1)
+  }, [])
+
+  const currentModuleMeta = modules.find(m => m.id === active) ?? modules[0]
+
+  return (
+    <div className="app-shell">
+      <aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
+        <div className="brand-row">
+          <div className="brand-top">
+            <img
+              className="brand-logo"
+              src="/gfr-isotipo.png"
+              alt="González Flórez"
+              style={{
+                width: 40,
+                height: 40,
+                filter: 'brightness(0) invert(1) drop-shadow(0 2px 8px rgba(16, 137, 254, 0.45))',
+              }}
+            />
+            <div>
+              <div className="brand-title" style={{ letterSpacing: '0.02em', fontSize: 15 }}>
+                GONZÁLEZ FLÓREZ
+              </div>
+              <div className="brand-subtitle" style={{ color: '#13D3F7' }}>
+                INGENIERÍA BIOMÉDICA
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <nav className="nav-list" style={{ overflowY: 'auto', flex: 1 }}>
+          {modules.map(item => {
+            const Icon = item.icon
+            const isCurrent = active === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`nav-item ${isCurrent ? 'nav-item-active' : ''}`}
+                onClick={() => selectModule(item.id)}
+              >
+                <Icon size={17} />
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="user-chip">
+            <div className="user-avatar">
+              {(user.nombre_completo || user.correo || 'M').slice(0, 1).toUpperCase()}
+            </div>
+            <div className="user-meta">
+              <strong>{user.nombre_completo || user.correo}</strong>
+              <span>{roleLabels[user.rol]}</span>
+            </div>
+          </div>
+          <button type="button" className="button button-secondary logout-button" onClick={onSignOut}>
+            <LogOut size={15} /> Salir
+          </button>
+        </div>
+      </aside>
+
+      <div className="main-area">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="icon-button mobile-menu-btn"
+              onClick={() => setSidebarOpen(s => !s)}
+              aria-label="Menú"
+            >
+              {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
+            </button>
+            <div>
+              <h1 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#007DFC' }}>{currentModuleMeta.label}</h1>
+              <span style={{ fontSize: 11.5, color: '#4B5563', fontWeight: 500 }}>
+                González Flórez · Radiología Especializada · Ingeniería Biomédica (Metrum SAS)
+              </span>
+            </div>
+          </div>
+
+          <div className="topbar-right" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <label className="search-box" style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#fff', border: '1px solid #dce3ee', borderRadius: 8, padding: '6px 12px', minWidth: 250 }}>
+              <Search size={15} color="#64748b" />
+              <input
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder={`Buscar en ${currentModuleMeta.label.toLowerCase()}…`}
+                style={{ border: 0, outline: 'none', width: '100%', fontSize: 13 }}
+              />
+            </label>
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={triggerRefresh}
+              title="Sincronizar datos"
+            >
+              <RefreshCw size={15} className={loading ? 'spin' : ''} /> Sincronizar
+            </button>
+          </div>
+        </header>
+
+        <main className="content-area" style={{ padding: '22px 26px' }}>
+          {active === 'dashboard' && (
+            <DashboardOverview
+              data={data}
+              onNavigate={target => selectModule(target as ModuleId)}
+            />
+          )}
+
+          {(active === 'inventario' || active === 'inactivos') && (
+            <InventoryModule
+              data={data}
+              user={user}
+              query={query}
+              onlyInactive={active === 'inactivos'}
+              onRefresh={triggerRefresh}
+              onQuickMaintenance={eq => {
+                setPreselectedEquipo(eq)
+                selectModule('mantenimiento')
+              }}
+              onQuickCalibration={eq => {
+                setPreselectedEquipo(eq)
+                selectModule('calibracion')
+              }}
+            />
+          )}
+
+          {active === 'mantenimiento' && (
+            <MaintenanceModule
+              data={data}
+              user={user}
+              query={query}
+              preselectedEquipo={preselectedEquipo}
+              onClearPreselected={() => setPreselectedEquipo(null)}
+              onRefresh={triggerRefresh}
+            />
+          )}
+
+          {active === 'calibracion' && (
+            <CalibrationModule
+              data={data}
+              user={user}
+              query={query}
+              preselectedEquipo={preselectedEquipo}
+              onClearPreselected={() => setPreselectedEquipo(null)}
+              onRefresh={triggerRefresh}
+            />
+          )}
+
+          {(active === 'cronograma' || active === 'proximos') && (
+            <ScheduleModule
+              data={data}
+              mode={active}
+              query={query}
+              onQuickMaintenance={eq => {
+                setPreselectedEquipo(eq)
+                selectModule('mantenimiento')
+              }}
+            />
+          )}
+
+          {active === 'solicitudes' && (
+            <RequestsModule
+              data={data}
+              user={user}
+              query={query}
+              onRefresh={triggerRefresh}
+              onAttendWithReport={eq => {
+                setPreselectedEquipo(eq)
+                selectModule('mantenimiento')
+              }}
+            />
+          )}
+
+          {active === 'repuestos' && (
+            <SparePartsModule
+              data={data}
+              user={user}
+              query={query}
+              onRefresh={triggerRefresh}
+            />
+          )}
+
+          {active === 'trazabilidades' && (
+            <TraceabilityModule
+              data={data}
+              query={query}
+              onRefresh={triggerRefresh}
+            />
+          )}
+
+          {(active === 'variables' || active === 'rutinas') && (
+            <CatalogsModule
+              data={data}
+              mode={active}
+              query={query}
+              onRefresh={triggerRefresh}
+            />
+          )}
+
+          {active === 'informacion' && (
+            <DocumentsAndActivitiesModule
+              data={data}
+              onRefresh={triggerRefresh}
+            />
+          )}
+
+          {active === 'personal' && (
+            <StaffUsersModule
+              data={data}
+              user={user}
+              onRefresh={triggerRefresh}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  )
+}
