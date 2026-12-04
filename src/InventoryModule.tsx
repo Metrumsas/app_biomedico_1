@@ -604,9 +604,9 @@ export default function InventoryModule({
                   alignItems: 'stretch',
                 }}
               >
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'end' }}>
                   <label className="form-field" style={{ margin: 0 }}>
-                    <span>Código Único de Identificación / QR (Automático) *</span>
+                    <span>Código Único de Identificación / QR *</span>
                     <input
                       name="codigo_interno"
                       value={generatedCode}
