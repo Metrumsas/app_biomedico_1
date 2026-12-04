@@ -8,8 +8,7 @@ import {
   ShieldCheck,
   Wrench,
 } from 'lucide-react'
-import { DEFAULT_SEDES } from './lib/catalogs'
-import { dateLabel, text } from './lib/dashboard-data'
+import { dateLabel, extractSedesList, text } from './lib/dashboard-data'
 import type { DashboardData } from './lib/dashboard-data'
 
 export default function DashboardOverview({
@@ -32,15 +31,13 @@ export default function DashboardOverview({
 
   const cumplimientoPct = activos.length ? Math.round((alDia.length / activos.length) * 100) : 100
 
-  const sedesList = data.sedes.rows.length
-    ? data.sedes.rows.map(s => text(s, 'nombre'))
-    : [...DEFAULT_SEDES]
+  const sedesList = extractSedesList(data)
 
   const kpis = [
     {
       label: 'Equipos Biomédicos Activos',
       value: activos.length,
-      sub: `${inactivos.length} inactivos / dados de baja · ${sedesList.length} sedes`,
+      sub: `${inactivos.length} inactivos / dados de baja`,
       icon: Package,
       tone: '#1089FE',
       bg: '#EBFEFF',
@@ -231,36 +228,61 @@ export default function DashboardOverview({
               Ver Inventario <ArrowRight size={14} />
             </button>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10 }}>
-            {sedesList.map(sede => {
-              const eqSede = activos.filter(e => text(e, 'sede') === sede)
-              const repSede = reportes.filter(r => text(r, 'sede') === sede)
-              const calSede = calibraciones.filter(c => text(c, 'sede') === sede)
-              return (
-                <div
-                  key={sede}
-                  onClick={() => onNavigate('inventario')}
-                  style={{
-                    padding: '12px 14px',
-                    borderRadius: 10,
-                    background: '#f8fafc',
-                    border: '1px solid #e2e8f0',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: '#1e293b', fontSize: 13.5 }}>
-                    <Building2 size={14} color="#1089FE" /> {sede}
+          {sedesList.length === 0 ? (
+            <div
+              style={{
+                padding: '18px',
+                borderRadius: 12,
+                background: '#f8fafc',
+                border: '1px dashed #cbd5e1',
+                color: '#64748b',
+                fontSize: 13,
+              }}
+            >
+              Aún no hay sedes ni equipos registrados. A medida que registres equipos biomédicos en{' '}
+              <strong>Inventario</strong>, aquí se mostrará automáticamente el resumen por cada sede o servicio.
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10 }}>
+              {sedesList.map(sede => {
+                const eqSede = activos.filter(e => text(e, 'sede') === sede)
+                const repSede = reportes.filter(r => text(r, 'sede') === sede)
+                const calSede = calibraciones.filter(c => text(c, 'sede') === sede)
+                return (
+                  <div
+                    key={sede}
+                    onClick={() => onNavigate('inventario')}
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: 10,
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontWeight: 700,
+                        color: '#1e293b',
+                        fontSize: 13.5,
+                      }}
+                    >
+                      <Building2 size={14} color="#1089FE" /> {sede}
+                    </div>
+                    <div style={{ fontSize: 12, color: '#475569', marginTop: 6 }}>
+                      <strong>{eqSede.length}</strong> equipos activos
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
+                      {repSede.length} mant. · {calSede.length} cal.
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12, color: '#475569', marginTop: 6 }}>
-                    <strong>{eqSede.length}</strong> equipos activos
-                  </div>
-                  <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
-                    {repSede.length} mant. · {calSede.length} cal.
-                  </div>
-                </div>
-              )
-            })}
-          </div>
+                )
+              })}
+            </div>
+          )}
         </section>
 
         <section className="panel" style={{ padding: 20 }}>

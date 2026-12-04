@@ -17,6 +17,22 @@ enable_confirmations = true
 max_frequency = "1m0s"
 otp_length = 8
 
+[auth.email.template.invite]
+subject = "González Flórez · Ingeniería Biomédica — Invitación para activar tu cuenta"
+content_path = "./supabase/templates/invite.html"
+
+[auth.email.template.recovery]
+subject = "González Flórez · Ingeniería Biomédica — Restablecer contraseña y desbloquear acceso"
+content_path = "./supabase/templates/recovery.html"
+
+[auth.email.template.confirmation]
+subject = "González Flórez · Ingeniería Biomédica — Confirmación de correo institucional"
+content_path = "./supabase/templates/confirmation.html"
+
+[auth.email.template.magic_link]
+subject = "González Flórez · Ingeniería Biomédica — Enlace de acceso seguro"
+content_path = "./supabase/templates/confirmation.html"
+
 [auth.sms]
 enable_confirmations = true
 

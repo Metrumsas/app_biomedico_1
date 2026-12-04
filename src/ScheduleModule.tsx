@@ -6,8 +6,7 @@ import {
   Clock,
   Wrench,
 } from 'lucide-react'
-import { DEFAULT_SEDES } from './lib/catalogs'
-import { dateLabel, text } from './lib/dashboard-data'
+import { dateLabel, extractSedesList, text } from './lib/dashboard-data'
 import type { DashboardData, DataRow } from './lib/dashboard-data'
 
 const MESES = [
@@ -41,9 +40,7 @@ export default function ScheduleModule({
   const [calMonth, setCalMonth] = useState(() => new Date().toISOString().slice(0, 7))
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
 
-  const sedesList = data.sedes.rows.length
-    ? data.sedes.rows.map(s => text(s, 'nombre'))
-    : [...DEFAULT_SEDES]
+  const sedesList = extractSedesList(data)
 
   const activos = data.inventario.rows.filter(e => text(e, 'estado') !== 'Inactivo')
   const normalizedQuery = query.trim().toLowerCase()

@@ -9,9 +9,9 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { DEFAULT_SEDES } from './lib/catalogs'
 import {
   dateLabel,
+  extractSedesList,
   saveRecord,
   text,
 } from './lib/dashboard-data'
@@ -38,9 +38,7 @@ export function RequestsModule({
   const [modalOpen, setModalOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const sedesList = data.sedes.rows.length
-    ? data.sedes.rows.map(s => text(s, 'nombre'))
-    : [...DEFAULT_SEDES]
+  const sedesList = extractSedesList(data)
 
   const rows = data.solicitudes.rows.filter(s => {
     if (estadoFiltro !== 'Todos' && text(s, 'estado') !== estadoFiltro) return false
@@ -242,13 +240,17 @@ export function RequestsModule({
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <label className="form-field">
                   <span>Sede *</span>
-                  <select name="sede" defaultValue="Principal">
+                  <input
+                    name="sede"
+                    list="sedes-req-list"
+                    placeholder="Sede o área clínica"
+                    required
+                  />
+                  <datalist id="sedes-req-list">
                     {sedesList.map(s => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
+                      <option key={s} value={s} />
                     ))}
-                  </select>
+                  </datalist>
                 </label>
                 <label className="form-field">
                   <span>Servicio / Consultorio *</span>
@@ -321,9 +323,7 @@ export function SparePartsModule({
   onRefresh: () => void
 }) {
   const [modalOpen, setModalOpen] = useState(false)
-  const sedesList = data.sedes.rows.length
-    ? data.sedes.rows.map(s => text(s, 'nombre'))
-    : [...DEFAULT_SEDES]
+  const sedesList = extractSedesList(data)
 
   const rows = data.repuestosCotizar.rows.filter(r => {
     if (!query.trim()) return true
@@ -455,11 +455,17 @@ export function SparePartsModule({
                 </label>
                 <label className="form-field">
                   <span>Sede *</span>
-                  <select name="sede" defaultValue="Principal">
+                  <input
+                    name="sede"
+                    list="sedes-rep-list"
+                    placeholder="Sede del equipo"
+                    required
+                  />
+                  <datalist id="sedes-rep-list">
                     {sedesList.map(s => (
-                      <option key={s} value={s}>{s}</option>
+                      <option key={s} value={s} />
                     ))}
-                  </select>
+                  </datalist>
                 </label>
                 <label className="form-field">
                   <span>Servicio *</span>
@@ -932,9 +938,7 @@ export function DocumentsAndActivitiesModule({
 }) {
   const [docModal, setDocModal] = useState(false)
   const [actModal, setActModal] = useState(false)
-  const sedesList = data.sedes.rows.length
-    ? data.sedes.rows.map(s => text(s, 'nombre'))
-    : [...DEFAULT_SEDES]
+  const sedesList = extractSedesList(data)
 
   async function handleSaveDoc(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -1127,11 +1131,17 @@ export function DocumentsAndActivitiesModule({
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <label className="form-field">
                   <span>Sede *</span>
-                  <select name="sede" defaultValue="Principal">
+                  <input
+                    name="sede"
+                    list="sedes-act-list"
+                    placeholder="Sede"
+                    required
+                  />
+                  <datalist id="sedes-act-list">
                     {sedesList.map(s => (
-                      <option key={s} value={s}>{s}</option>
+                      <option key={s} value={s} />
                     ))}
-                  </select>
+                  </datalist>
                 </label>
                 <label className="form-field">
                   <span>Programa *</span>

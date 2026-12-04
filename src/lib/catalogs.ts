@@ -1,15 +1,5 @@
-// Cat?logos base extra?dos de User (10).xlsx y AppSheet Biomedico
-export const DEFAULT_SEDES = [
-  "Principal",
-  "Sede A",
-  "Sede B",
-  "Especialistas",
-  "Terapias",
-  "Bucaramanga",
-  "Mesa Mall",
-  "Prado",
-  "Vitro"
-] as const
+// Catálogos base extraídos de User (10).xlsx y AppSheet Biomedico
+export const DEFAULT_SEDES: readonly string[] = [] as const
 
 export const NIVELES_RIESGO = ['I', 'IIA', 'IIB', 'III'] as const
 

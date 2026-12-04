@@ -814,21 +814,8 @@ create policy biomedico_storage_write on storage.objects
   with check (bucket_id = 'biomedico-archivos' and public.es_usuario_autorizado());
 
 -- ============================================================================
--- SEMILLA DE CAT?LOGOS BASE (SEDES, VARIABLES METROL?GICAS Y PROTOCOLOS)
+-- SEMILLA DE CATÁLOGOS BASE (VARIABLES METROLÓGICAS Y PROTOCOLOS)
 -- ============================================================================
-
-insert into public.sedes (nombre, ciudad, direccion, activa)
-values
-  ('Principal', 'Bucaramanga', 'Sede Principal', true),
-  ('Sede A', 'Bucaramanga', 'Sede A Cl?nica', true),
-  ('Sede B', 'Bucaramanga', 'Sede B Cl?nica', true),
-  ('Especialistas', 'Bucaramanga', 'Centro de Especialistas', true),
-  ('Terapias', 'Bucaramanga', 'Unidad de Terapias y Rehabilitaci?n', true),
-  ('Bucaramanga', 'Bucaramanga', 'Sede Bucaramanga', true),
-  ('Mesa Mall', 'Piedecuesta / Mesa', 'Sede Mesa Mall', true),
-  ('Prado', 'Bucaramanga', 'Sede Prado', true),
-  ('Vitro', 'Bucaramanga', 'Laboratorio y Sede Vitro', true)
-on conflict (nombre) do nothing;
 
 insert into public.variables_metrologicas (variable, unidad, rango_medicion, rango_calibracion, mep, division_escala, puntos_calibracion)
 values

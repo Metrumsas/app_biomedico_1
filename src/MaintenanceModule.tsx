@@ -8,7 +8,6 @@ import {
   X,
 } from 'lucide-react'
 import {
-  DEFAULT_SEDES,
   ESTADOS_FUNCIONAMIENTO,
   FRECUENCIAS_MANTENIMIENTO,
   TIPOS_MANTENIMIENTO,
@@ -16,6 +15,7 @@ import {
 import {
   dateLabel,
   deleteRecord,
+  extractSedesList,
   saveRecord,
   text,
 } from './lib/dashboard-data'
@@ -68,9 +68,7 @@ export default function MaintenanceModule({
   const [firmaEjecuta, setFirmaEjecuta] = useState(user.firma_data_url || '')
   const [firmaRecibe, setFirmaRecibe] = useState('')
 
-  const sedesList = data.sedes.rows.length
-    ? data.sedes.rows.map(s => text(s, 'nombre'))
-    : [...DEFAULT_SEDES]
+  const sedesList = extractSedesList(data)
 
   const protocolos = data.protocolosPreventivos.rows
 
@@ -537,13 +535,18 @@ export default function MaintenanceModule({
                 </label>
                 <label className="form-field">
                   <span>Sede *</span>
-                  <select value={sede} onChange={e => setSede(e.target.value)}>
+                  <input
+                    list="sedes-mant-list"
+                    value={sede}
+                    onChange={e => setSede(e.target.value)}
+                    placeholder="Sede del equipo"
+                    required
+                  />
+                  <datalist id="sedes-mant-list">
                     {sedesList.map(s => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
+                      <option key={s} value={s} />
                     ))}
-                  </select>
+                  </datalist>
                 </label>
                 <label className="form-field">
                   <span>Servicio *</span>

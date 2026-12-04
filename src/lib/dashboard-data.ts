@@ -267,6 +267,14 @@ export function dateLabel(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('es-CO')
 }
 
+export function extractSedesList(data: DashboardData): string[] {
+  const fromTable = data.sedes.rows.map(s => text(s, 'nombre')).filter(Boolean)
+  const fromEquipos = data.inventario.rows.map(e => text(e, 'sede')).filter(Boolean)
+  const fromReportes = data.reportesMantenimiento.rows.map(r => text(r, 'sede')).filter(Boolean)
+  const fromCal = data.calibraciones.rows.map(c => text(c, 'sede')).filter(Boolean)
+  return Array.from(new Set([...fromTable, ...fromEquipos, ...fromReportes, ...fromCal]))
+}
+
 export function qrImageUrl(code: string, size = 160): string {
   const target = `${window.location.origin}/equipo-qr?codigo=${encodeURIComponent(code)}`
   return `https://quickchart.io/qr?text=${encodeURIComponent(target)}&size=${size}&margin=1`

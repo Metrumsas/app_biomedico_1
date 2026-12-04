@@ -10,7 +10,7 @@ import {
   Stethoscope,
   Wrench,
 } from 'lucide-react'
-import { DEFAULT_SEDES, NOMBRES_EQUIPOS_CATALOGO } from './lib/catalogs'
+import { NOMBRES_EQUIPOS_CATALOGO } from './lib/catalogs'
 import {
   dateLabel,
   qrImageUrl,
@@ -246,13 +246,13 @@ function PublicMaintenanceRequestForm({ onNavigate }: { onNavigate: (path: strin
               </label>
               <label className="form-field">
                 <span>Sede *</span>
-                <select name="sede" value={sede} onChange={e => setSede(e.target.value)} required>
-                  {DEFAULT_SEDES.map(s => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
+                <input
+                  name="sede"
+                  value={sede}
+                  onChange={e => setSede(e.target.value)}
+                  placeholder="Ej. Sede Bucaramanga, Sede Socorro..."
+                  required
+                />
               </label>
               <label className="form-field">
                 <span>Servicio / Consultorio / Área *</span>

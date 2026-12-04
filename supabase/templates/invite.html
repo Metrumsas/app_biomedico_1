@@ -1,0 +1,50 @@
+<div style="background-color:#F8F8F8;padding:36px 16px;font-family:'Open Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1C1B1F;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background-color:#FFFFFF;border-radius:24px;overflow:hidden;border:1px solid #E2E8F0;box-shadow:0 12px 32px rgba(10,37,64,0.06);">
+    <!-- Header Institucional Blanco con Logo Oficial -->
+    <tr>
+      <td style="padding:24px 32px;background-color:#FFFFFF;border-bottom:1px solid #E2E8F0;" align="left">
+        <img src="https://app-biomedico-1.vercel.app/gfr-logo-horizontal.png" alt="González Flórez Radiología Especializada" style="height:46px;width:auto;display:block;" />
+      </td>
+    </tr>
+    <!-- Banner Gradiente Institucional -->
+    <tr>
+      <td style="padding:32px;background:linear-gradient(95deg,#007DFC 0%,#1089FE 55%,#13D3F7 100%);color:#FFFFFF;">
+        <span style="display:inline-block;padding:5px 14px;border-radius:9999px;background:rgba(255,255,255,0.22);font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#FFFFFF;">
+          INVITACIÓN OFICIAL · INGENIERÍA BIOMÉDICA
+        </span>
+        <h1 style="margin:14px 0 0;font-size:24px;font-weight:800;line-height:1.25;color:#FFFFFF;">
+          Bienvenido(a) a la Plataforma de Ingeniería Biomédica y Metrología
+        </h1>
+      </td>
+    </tr>
+    <!-- Cuerpo del Mensaje -->
+    <tr>
+      <td style="padding:32px;font-size:14.5px;line-height:1.7;color:#374151;">
+        <p style="margin:0 0 14px;font-size:16px;font-weight:700;color:#0A2540;">
+          Hola, {{ .Email }}:
+        </p>
+        <p style="margin:0 0 14px;">
+          El administrador de <strong>González Flórez · Radiología Especializada (Metrum SAS)</strong> te ha invitado a formar parte del sistema de gestión tecnológica, mantenimiento biomédico y metrología clínica.
+        </p>
+        <p style="margin:0 0 18px;">
+          Para completar tu vinculación en el módulo de <strong>Personal</strong> y activar tu acceso seguro, haz clic en el siguiente botón para registrar tus datos profesionales (<strong>Identificación, Teléfono, Cargo, Registro Sanitario INVIMA y Firma Digital</strong>) y definir tu contraseña:
+        </p>
+        <div style="margin:30px 0 26px;text-align:center;">
+          <a href="{{ .SiteURL }}/activar-cuenta?token_hash={{ .TokenHash }}&type=invite" style="display:inline-block;padding:15px 32px;border-radius:9999px;background-color:#1089FE;color:#FFFFFF;font-size:13.5px;font-weight:800;text-decoration:none;letter-spacing:0.03em;box-shadow:0 6px 18px rgba(16,137,254,0.28);">
+            COMPLETAR MIS DATOS Y ACTIVAR CUENTA
+          </a>
+        </div>
+        <div style="padding:14px 18px;border-radius:14px;background-color:#EBFEFF;border:1px solid #13D3F7;font-size:12.5px;color:#003333;line-height:1.6;">
+          <strong>Seguridad:</strong> Este enlace es personal y de un solo uso. Si vence antes de completar tu registro, solicita al administrador que te reenvíe la invitación.
+        </div>
+      </td>
+    </tr>
+    <!-- Footer Institucional -->
+    <tr>
+      <td style="padding:20px 32px;background-color:#0A2540;color:#E2E8F0;font-size:11.5px;text-align:center;line-height:1.6;">
+        <strong style="color:#13D3F7;">González Flórez · Radiología Especializada</strong> · Ingeniería Biomédica y Metrología (Metrum SAS)<br />
+        Mensaje automático institucional. Por favor no respondas a este correo.
+      </td>
+    </tr>
+  </table>
+</div>

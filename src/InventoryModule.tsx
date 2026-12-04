@@ -18,7 +18,6 @@ import {
 } from 'lucide-react'
 import {
   CRONOGRAMAS_SUGERIDOS,
-  DEFAULT_SEDES,
   ESTADOS_EQUIPO,
   ESTADOS_FUNCIONAMIENTO,
   FRECUENCIAS_MANTENIMIENTO,
@@ -30,6 +29,7 @@ import {
 import {
   dateLabel,
   deleteRecord,
+  extractSedesList,
   qrImageUrl,
   saveRecord,
   text,
@@ -71,9 +71,7 @@ export default function InventoryModule({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const sedesList = data.sedes.rows.length
-    ? data.sedes.rows.map(s => text(s, 'nombre'))
-    : [...DEFAULT_SEDES]
+  const sedesList = extractSedesList(data)
 
   const allEquipos = data.inventario.rows.filter(r =>
     onlyInactive ? text(r, 'estado') === 'Inactivo' : text(r, 'estado') !== 'Inactivo',
@@ -600,13 +598,18 @@ export default function InventoryModule({
                 </label>
                 <label className="form-field">
                   <span>Sede *</span>
-                  <select name="sede" defaultValue={text(editing, 'sede') || 'Principal'}>
+                  <input
+                    name="sede"
+                    list="sedes-inventario-list"
+                    defaultValue={text(editing, 'sede')}
+                    placeholder="Ej. Sede Bucaramanga, Sede Socorro..."
+                    required
+                  />
+                  <datalist id="sedes-inventario-list">
                     {sedesList.map(s => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
+                      <option key={s} value={s} />
                     ))}
-                  </select>
+                  </datalist>
                 </label>
                 <label className="form-field">
                   <span>Servicio / Área *</span>

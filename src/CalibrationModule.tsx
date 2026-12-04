@@ -10,10 +10,10 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { DEFAULT_SEDES } from './lib/catalogs'
 import {
   dateLabel,
   deleteRecord,
+  extractSedesList,
   saveRecord,
   text,
 } from './lib/dashboard-data'
@@ -95,9 +95,7 @@ export default function CalibrationModule({
 
   const variables = data.variablesMetrologicas.rows
   const patrones = data.trazabilidades.rows
-  const sedesList = data.sedes.rows.length
-    ? data.sedes.rows.map(s => text(s, 'nombre'))
-    : [...DEFAULT_SEDES]
+  const sedesList = extractSedesList(data)
 
   function applyVariable(varRow: DataRow) {
     setVariableSeleccionada(text(varRow, 'variable'))
