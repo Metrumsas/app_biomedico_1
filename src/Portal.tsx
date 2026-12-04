@@ -292,12 +292,6 @@ export default function Portal() {
         </nav>
       </header>
 
-      {!supabase && (
-        <div className="portal-config" role="status">
-          <strong>Modo Local Activo (Catálogos Precargados):</strong> Puedes explorar y operar todos los módulos con persistencia local inmediata, o configurar <code>VITE_SUPABASE_URL</code> y <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> en <code>.env.local</code> para conectar con Supabase.
-        </div>
-      )}
-
       {authView ? (
         <AuthForm
           key={path}
@@ -608,22 +602,6 @@ function AuthForm({
               {busy ? 'Procesando…' : forgot ? 'Enviar enlace' : reset ? 'Guardar contraseña' : 'Ingresar'}
             </button>
           </form>
-        )}
-
-        {!supabase && !forgot && !reset && (
-          <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 8 }}>
-              Acceso rápido (Modo Local sin variables Supabase):
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <button type="button" className="button button-secondary" onClick={() => onStartDemo('ti')}>
-                <ShieldCheck size={14} /> Entrar como TI
-              </button>
-              <button type="button" className="button button-secondary" onClick={() => onStartDemo('operativa')}>
-                <Stethoscope size={14} /> Entrar Operativa
-              </button>
-            </div>
-          </div>
         )}
 
         {(error || authError) && (

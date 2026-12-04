@@ -264,9 +264,11 @@ export default function DashboardOverview({
         </section>
 
         <section className="panel" style={{ padding: 20 }}>
-          <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Catálogos Base Precargados</h2>
+          <h2 style={{ margin: '0 0 6px', fontSize: 16, color: '#007DFC', fontWeight: 800 }}>
+            Configuración Técnica y Metrológica
+          </h2>
           <p style={{ margin: '0 0 14px', fontSize: 12, color: '#64748b' }}>
-            Estructura inicial migrada desde AppSheet y Excel lista para operación.
+            Estándares operativos de mantenimiento preventivo, metrología y perfiles autorizados.
           </p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div
