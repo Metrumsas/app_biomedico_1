@@ -1211,6 +1211,7 @@ export function StaffUsersModule({
   onNavigateToRoles?: () => void
 }) {
   const [selectedOperativo, setSelectedOperativo] = useState<DataRow | null>(null)
+  const [uploadModalOpen, setUploadModalOpen] = useState(false)
   const [modoTitulo, setModoTitulo] = useState<'lista' | 'nuevo'>('lista')
   const [tituloSeleccionado, setTituloSeleccionado] = useState<string>('Hoja de Vida')
   const [nuevoTitulo, setNuevoTitulo] = useState('')
@@ -1296,6 +1297,7 @@ export function StaffUsersModule({
       setModoTitulo('lista')
       setTituloSeleccionado(tituloFinal)
       setFechaVencimiento('')
+      setUploadModalOpen(false)
       setUploadMsg(`Soporte "${tituloFinal}" cargado correctamente en la Ficha Técnica.`)
       onRefresh?.()
     } catch (err) {
@@ -1713,117 +1715,9 @@ export function StaffUsersModule({
                 )}
               </div>
 
-              {/* Formulario para Cargar Soporte Documental en PDF */}
-              <form
-                onSubmit={handleSubirSoporte}
-                style={{
-                  padding: 18,
-                  borderRadius: 14,
-                  background: '#EBFEFF',
-                  border: '1px solid #13D3F788',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-                  <div>
-                    <h3 style={{ margin: 0, fontSize: 14.5, color: '#0A2540', fontWeight: 800 }}>
-                      Cargar Nuevo Soporte Documental (PDF)
-                    </h3>
-                    <p style={{ margin: '2px 0 0', fontSize: 12, color: '#003333' }}>
-                      Contrato, Hoja de Vida, Registro INVIMA, Certificados Metrológicos, Capacitaciones o Diplomas.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="button button-secondary"
-                    style={{ minHeight: 30, padding: '3px 12px', fontSize: 11.5 }}
-                    onClick={() =>
-                      setModoTitulo(m => (m === 'lista' ? 'nuevo' : 'lista'))
-                    }
-                  >
-                    <Plus size={13} />{' '}
-                    {modoTitulo === 'lista'
-                      ? 'Agregar nuevo título a la lista'
-                      : 'Seleccionar de la lista existente'}
-                  </button>
-                </div>
+              {uploadMsg && <div className="portal-success">{uploadMsg}</div>}
 
-                {uploadError && <div className="portal-error">{uploadError}</div>}
-                {uploadMsg && <div className="portal-success">{uploadMsg}</div>}
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr 1.2fr', gap: 12, alignItems: 'end' }}>
-                  {modoTitulo === 'lista' ? (
-                    <label className="form-field" style={{ margin: 0 }}>
-                      <span>Título del Soporte *</span>
-                      <select
-                        value={tituloSeleccionado}
-                        onChange={e => {
-                          if (e.target.value === '__NUEVO__') {
-                            setModoTitulo('nuevo')
-                          } else {
-                            setTituloSeleccionado(e.target.value)
-                          }
-                        }}
-                      >
-                        {titulosDinamicos.map(t => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                        <option value="__NUEVO__">+ Escribir un nuevo título...</option>
-                      </select>
-                    </label>
-                  ) : (
-                    <label className="form-field" style={{ margin: 0 }}>
-                      <span>Nuevo Título (Se guardará en la lista) *</span>
-                      <input
-                        value={nuevoTitulo}
-                        onChange={e => setNuevoTitulo(e.target.value)}
-                        placeholder="Ej. Curso Protección Radiológica..."
-                        required
-                      />
-                    </label>
-                  )}
-
-                  <label className="form-field" style={{ margin: 0 }}>
-                    <span>Fecha de Emisión *</span>
-                    <input
-                      type="date"
-                      value={fechaEmision}
-                      onChange={e => setFechaEmision(e.target.value)}
-                      required
-                    />
-                  </label>
-
-                  <label className="form-field" style={{ margin: 0 }}>
-                    <span>Fecha Vencimiento (Opcional)</span>
-                    <input
-                      type="date"
-                      value={fechaVencimiento}
-                      onChange={e => setFechaVencimiento(e.target.value)}
-                    />
-                  </label>
-
-                  <label className="form-field" style={{ margin: 0 }}>
-                    <span>Soporte en PDF *</span>
-                    <input
-                      type="file"
-                      accept=".pdf,application/pdf"
-                      onChange={e => setArchivoPdf(e.target.files?.[0] ?? null)}
-                      style={{ padding: '6px 8px', background: '#FFFFFF' }}
-                      required
-                    />
-                  </label>
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
-                  <button type="submit" className="button button-primary" disabled={uploading}>
-                    <Upload size={14} />{' '}
-                    {uploading ? 'Cargando soporte PDF…' : 'Guardar Soporte en Ficha Técnica'}
-                  </button>
-                </div>
-              </form>
-
-              {/* Listado de Soportes Documentales del Profesional */}
+              {/* Listado de Soportes Documentales del Profesional (Directamente debajo de la sección 1 de datos) */}
               <div
                 style={{
                   padding: 16,
@@ -1832,9 +1726,32 @@ export function StaffUsersModule({
                   border: '1px solid #E2E8F0',
                 }}
               >
-                <h3 style={{ margin: '0 0 10px', fontSize: 14.5, color: '#0A2540', fontWeight: 800 }}>
-                  Soportes Documentales Registrados ({soportesDelSeleccionado.length})
-                </h3>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    marginBottom: 12,
+                  }}
+                >
+                  <h3 style={{ margin: 0, fontSize: 14.5, color: '#0A2540', fontWeight: 800 }}>
+                    Soportes Documentales Registrados ({soportesDelSeleccionado.length})
+                  </h3>
+                  <button
+                    type="button"
+                    className="button button-primary"
+                    style={{ minHeight: 34, padding: '4px 16px', fontSize: 12 }}
+                    onClick={() => {
+                      setUploadError('')
+                      setUploadModalOpen(true)
+                    }}
+                  >
+                    <Upload size={14} /> Cargar Nuevo Soporte Documental (PDF)
+                  </button>
+                </div>
+
                 {soportesDelSeleccionado.length === 0 ? (
                   <p style={{ margin: 0, fontSize: 12.5, color: '#64748B' }}>
                     Este profesional aún no tiene soportes documentales cargados en su Ficha Técnica.
@@ -1918,6 +1835,147 @@ export function StaffUsersModule({
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* VENTANA EMERGENTE DE CARGUE DE SOPORTE DOCUMENTAL (CON EL MISMO DISEÑO Y CAMPOS) */}
+      {selectedOperativo && uploadModalOpen && (
+        <div className="record-dialog-backdrop" role="dialog" aria-modal="true" style={{ zIndex: 70 }}>
+          <div className="record-dialog" style={{ maxWidth: 820, width: '95%' }}>
+            <header className="record-dialog-header">
+              <div>
+                <h2>Cargar Nuevo Soporte Documental (PDF)</h2>
+                <p>
+                  Profesional: <strong>{text(selectedOperativo, 'nombre_completo')}</strong> · Contrato, Hoja de Vida,
+                  Registro INVIMA, Certificados Metrológicos, Capacitaciones o Diplomas.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setUploadModalOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </header>
+
+            <div className="record-dialog-body">
+              <form
+                onSubmit={handleSubirSoporte}
+                style={{
+                  padding: 18,
+                  borderRadius: 14,
+                  background: '#EBFEFF',
+                  border: '1px solid #13D3F788',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: 14.5, color: '#0A2540', fontWeight: 800 }}>
+                      Cargar Nuevo Soporte Documental (PDF)
+                    </h3>
+                    <p style={{ margin: '2px 0 0', fontSize: 12, color: '#003333' }}>
+                      Contrato, Hoja de Vida, Registro INVIMA, Certificados Metrológicos, Capacitaciones o Diplomas.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    style={{ minHeight: 30, padding: '3px 12px', fontSize: 11.5 }}
+                    onClick={() =>
+                      setModoTitulo(m => (m === 'lista' ? 'nuevo' : 'lista'))
+                    }
+                  >
+                    <Plus size={13} />{' '}
+                    {modoTitulo === 'lista'
+                      ? 'Agregar nuevo título a la lista'
+                      : 'Seleccionar de la lista existente'}
+                  </button>
+                </div>
+
+                {uploadError && <div className="portal-error">{uploadError}</div>}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr 1.2fr', gap: 12, alignItems: 'end' }}>
+                  {modoTitulo === 'lista' ? (
+                    <label className="form-field" style={{ margin: 0 }}>
+                      <span>Título del Soporte *</span>
+                      <select
+                        value={tituloSeleccionado}
+                        onChange={e => {
+                          if (e.target.value === '__NUEVO__') {
+                            setModoTitulo('nuevo')
+                          } else {
+                            setTituloSeleccionado(e.target.value)
+                          }
+                        }}
+                      >
+                        {titulosDinamicos.map(t => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                        <option value="__NUEVO__">+ Escribir un nuevo título...</option>
+                      </select>
+                    </label>
+                  ) : (
+                    <label className="form-field" style={{ margin: 0 }}>
+                      <span>Nuevo Título (Se guardará en la lista) *</span>
+                      <input
+                        value={nuevoTitulo}
+                        onChange={e => setNuevoTitulo(e.target.value)}
+                        placeholder="Ej. Curso Protección Radiológica..."
+                        required
+                      />
+                    </label>
+                  )}
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Fecha de Emisión *</span>
+                    <input
+                      type="date"
+                      value={fechaEmision}
+                      onChange={e => setFechaEmision(e.target.value)}
+                      required
+                    />
+                  </label>
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Fecha Vencimiento (Opcional)</span>
+                    <input
+                      type="date"
+                      value={fechaVencimiento}
+                      onChange={e => setFechaVencimiento(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Soporte en PDF *</span>
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      onChange={e => setArchivoPdf(e.target.files?.[0] ?? null)}
+                      style={{ padding: '6px 8px', background: '#FFFFFF' }}
+                      required
+                    />
+                  </label>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    onClick={() => setUploadModalOpen(false)}
+                  >
+                    Cancelar
+                  </button>
+                  <button type="submit" className="button button-primary" disabled={uploading}>
+                    <Upload size={14} />{' '}
+                    {uploading ? 'Cargando soporte PDF…' : 'Guardar Soporte en Ficha Técnica'}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         </div>

@@ -219,19 +219,19 @@ export default function App({
         </header>
 
         <main className="content-area" style={{ padding: '22px 26px' }}>
-          {active === 'dashboard' && (
+          <div style={{ display: active === 'dashboard' ? 'block' : 'none' }}>
             <DashboardOverview
               data={data}
               onNavigate={target => selectModule(target as ModuleId)}
             />
-          )}
+          </div>
 
-          {(active === 'inventario' || active === 'inactivos') && (
+          <div style={{ display: active === 'inventario' ? 'block' : 'none' }}>
             <InventoryModule
               data={data}
               user={user}
               query={query}
-              onlyInactive={active === 'inactivos'}
+              onlyInactive={false}
               onRefresh={triggerRefresh}
               onQuickMaintenance={eq => {
                 setPreselectedEquipo(eq)
@@ -242,9 +242,27 @@ export default function App({
                 selectModule('calibracion')
               }}
             />
-          )}
+          </div>
 
-          {active === 'mantenimiento' && (
+          <div style={{ display: active === 'inactivos' ? 'block' : 'none' }}>
+            <InventoryModule
+              data={data}
+              user={user}
+              query={query}
+              onlyInactive={true}
+              onRefresh={triggerRefresh}
+              onQuickMaintenance={eq => {
+                setPreselectedEquipo(eq)
+                selectModule('mantenimiento')
+              }}
+              onQuickCalibration={eq => {
+                setPreselectedEquipo(eq)
+                selectModule('calibracion')
+              }}
+            />
+          </div>
+
+          <div style={{ display: active === 'mantenimiento' ? 'block' : 'none' }}>
             <MaintenanceModule
               data={data}
               user={user}
@@ -253,9 +271,9 @@ export default function App({
               onClearPreselected={() => setPreselectedEquipo(null)}
               onRefresh={triggerRefresh}
             />
-          )}
+          </div>
 
-          {active === 'calibracion' && (
+          <div style={{ display: active === 'calibracion' ? 'block' : 'none' }}>
             <CalibrationModule
               data={data}
               user={user}
@@ -264,21 +282,33 @@ export default function App({
               onClearPreselected={() => setPreselectedEquipo(null)}
               onRefresh={triggerRefresh}
             />
-          )}
+          </div>
 
-          {(active === 'cronograma' || active === 'proximos') && (
+          <div style={{ display: active === 'cronograma' ? 'block' : 'none' }}>
             <ScheduleModule
               data={data}
-              mode={active}
+              mode="cronograma"
               query={query}
               onQuickMaintenance={eq => {
                 setPreselectedEquipo(eq)
                 selectModule('mantenimiento')
               }}
             />
-          )}
+          </div>
 
-          {active === 'solicitudes' && (
+          <div style={{ display: active === 'proximos' ? 'block' : 'none' }}>
+            <ScheduleModule
+              data={data}
+              mode="proximos"
+              query={query}
+              onQuickMaintenance={eq => {
+                setPreselectedEquipo(eq)
+                selectModule('mantenimiento')
+              }}
+            />
+          </div>
+
+          <div style={{ display: active === 'solicitudes' ? 'block' : 'none' }}>
             <RequestsModule
               data={data}
               user={user}
@@ -289,42 +319,51 @@ export default function App({
                 selectModule('mantenimiento')
               }}
             />
-          )}
+          </div>
 
-          {active === 'repuestos' && (
+          <div style={{ display: active === 'repuestos' ? 'block' : 'none' }}>
             <SparePartsModule
               data={data}
               user={user}
               query={query}
               onRefresh={triggerRefresh}
             />
-          )}
+          </div>
 
-          {active === 'trazabilidades' && (
+          <div style={{ display: active === 'trazabilidades' ? 'block' : 'none' }}>
             <TraceabilityModule
               data={data}
               query={query}
               onRefresh={triggerRefresh}
             />
-          )}
+          </div>
 
-          {(active === 'variables' || active === 'rutinas') && (
+          <div style={{ display: active === 'variables' ? 'block' : 'none' }}>
             <CatalogsModule
               data={data}
-              mode={active}
+              mode="variables"
               query={query}
               onRefresh={triggerRefresh}
             />
-          )}
+          </div>
 
-          {active === 'informacion' && (
+          <div style={{ display: active === 'rutinas' ? 'block' : 'none' }}>
+            <CatalogsModule
+              data={data}
+              mode="rutinas"
+              query={query}
+              onRefresh={triggerRefresh}
+            />
+          </div>
+
+          <div style={{ display: active === 'informacion' ? 'block' : 'none' }}>
             <DocumentsAndActivitiesModule
               data={data}
               onRefresh={triggerRefresh}
             />
-          )}
+          </div>
 
-          {active === 'personal' && (
+          <div style={{ display: active === 'personal' ? 'block' : 'none' }}>
             <StaffUsersModule
               data={data}
               user={user}
@@ -332,14 +371,16 @@ export default function App({
               onRefresh={triggerRefresh}
               onNavigateToRoles={isSuperAdmin(user) ? () => selectModule('usuarios-roles') : undefined}
             />
-          )}
+          </div>
 
-          {active === 'usuarios-roles' && (
-            <ExclusiveUserRolesModule
-              data={data}
-              user={user}
-              onRefresh={triggerRefresh}
-            />
+          {isSuperAdmin(user) && (
+            <div style={{ display: active === 'usuarios-roles' ? 'block' : 'none' }}>
+              <ExclusiveUserRolesModule
+                data={data}
+                user={user}
+                onRefresh={triggerRefresh}
+              />
+            </div>
           )}
         </main>
       </div>

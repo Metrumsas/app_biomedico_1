@@ -129,13 +129,15 @@ export default function Portal() {
     })
   }, [urlOtp.kind, urlOtp.token])
 
-  const loadProfile = useCallback(async (activeSession: Session | null) => {
+  const loadProfile = useCallback(async (activeSession: Session | null, silent = false) => {
     if (!supabase || !activeSession) {
       setProfile(null)
       setLoading(false)
       return
     }
-    setLoading(true)
+    if (!silent) {
+      setLoading(true)
+    }
     const { data, error } = await supabase
       .from('perfiles')
       .select(
@@ -145,8 +147,10 @@ export default function Portal() {
       .maybeSingle()
 
     if (error) {
-      setAuthError(error.message)
-      setProfile(null)
+      if (!silent) {
+        setAuthError(error.message)
+        setProfile(null)
+      }
     } else if (!data || !isUserRole(data.rol)) {
       setAuthError('Tu cuenta no tiene un rol autorizado (TI u Operativa). Contacta al administrador.')
       setProfile(null)
@@ -186,13 +190,14 @@ export default function Portal() {
 
     void supabase.auth.getSession().then(({ data }) => {
       setSession(data.session)
-      void loadProfile(data.session)
+      void loadProfile(data.session, false)
     })
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (event === 'PASSWORD_RECOVERY') setRecovery(true)
       setSession(nextSession)
-      void loadProfile(nextSession)
+      // Actualizar en modo silencioso para no desmontar el Dashboard ni cerrar modales abiertos al cambiar de pestaña/ventana
+      void loadProfile(nextSession, true)
     })
 
     return () => {
@@ -241,7 +246,7 @@ export default function Portal() {
   }, [profile, signOut, navigate])
 
   const privateRoute = path.startsWith('/dashboard')
-  if (loading && privateRoute) {
+  if (loading && !profile && privateRoute) {
     return <div className="portal-loading">Verificando credenciales de seguridad · González Flórez…</div>
   }
 
