@@ -54,7 +54,7 @@ const modules = [
   { id: 'trazabilidades', label: 'Trazabilidades', icon: ShieldCheck, superAdminOnly: false },
   { id: 'variables', label: 'Variables metrológicas', icon: Gauge, superAdminOnly: false },
   { id: 'rutinas', label: 'Rutinas de mantenimiento', icon: FileText, superAdminOnly: false },
-  { id: 'informacion', label: 'Información y plan', icon: BookOpen, superAdminOnly: false },
+  { id: 'informacion', label: 'Información documentada', icon: BookOpen, superAdminOnly: false },
   { id: 'personal', label: 'Personal', icon: UsersRound, superAdminOnly: false },
   { id: 'usuarios-roles', label: 'Usuarios y roles', icon: ShieldCheck, superAdminOnly: true },
 ] as const
@@ -359,6 +359,8 @@ export default function App({
           <div style={{ display: active === 'informacion' ? 'block' : 'none' }}>
             <DocumentsAndActivitiesModule
               data={data}
+              user={user}
+              query={query}
               onRefresh={triggerRefresh}
             />
           </div>

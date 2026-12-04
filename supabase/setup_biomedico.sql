@@ -326,15 +326,38 @@ create table if not exists public.plan_actividades (
   creado_en timestamptz not null default now()
 );
 
--- 14. Informaci?n Documentada (Pol?ticas, Manuales, Formatos, Gu?as)
+-- 14. Información Documentada y Control de Versiones (Políticas, Manuales, Formatos, Guías)
 create table if not exists public.documentos_biomedicos (
   id uuid primary key default gen_random_uuid(),
-  tipo_documento text not null default 'Formato', -- 'Pol?tica', 'Manual', 'Procedimiento', 'Formato', 'Anexo', 'Gu?a'
+  tipo_documento text not null default 'Manual',
   codigo text not null unique,
   titulo text not null,
-  version text not null default '1.0',
+  version text not null default '1',
+  revision integer not null default 1,
+  vigente boolean not null default true,
   fecha_aprobacion date not null default current_date,
   url_recuperacion text not null,
+  archivo_nombre text,
+  notas_cambio text,
+  autor_nombre text,
+  creado_en timestamptz not null default now(),
+  actualizado_en timestamptz not null default now()
+);
+
+create table if not exists public.documentos_biomedicos_versiones (
+  id uuid primary key default gen_random_uuid(),
+  documento_id uuid not null references public.documentos_biomedicos(id) on delete cascade,
+  revision integer not null,
+  numero_version text not null,
+  codigo text not null,
+  titulo text not null,
+  tipo_documento text not null,
+  fecha_aprobacion date not null,
+  notas_cambio text not null,
+  archivo_nombre text,
+  url_recuperacion text not null,
+  autor_nombre text,
+  autor_correo text,
   creado_en timestamptz not null default now()
 );
 

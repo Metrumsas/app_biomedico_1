@@ -19,6 +19,7 @@ export const sources = {
   solicitudes: ['solicitudes', '*'],
   planActividades: ['plan_actividades', '*'],
   documentosBiomedicos: ['documentos_biomedicos', '*'],
+  documentosVersiones: ['documentos_biomedicos_versiones', '*'],
   perfiles: ['perfiles', '*'],
   perfilesAnexos: ['perfiles_anexos', '*'],
 } as const
@@ -46,6 +47,7 @@ export function emptyData(): DashboardData {
     solicitudes: empty(),
     planActividades: empty(),
     documentosBiomedicos: empty(),
+    documentosVersiones: empty(),
     perfiles: empty(),
     perfilesAnexos: empty(),
   }
@@ -74,26 +76,7 @@ function getDefaultLocalRows(source: Source): DataRow[] {
     }))
   }
   if (source === 'documentosBiomedicos') {
-    return [
-      {
-        id: 'doc-1',
-        tipo_documento: 'Política',
-        codigo: 'IBM-A-01',
-        titulo: 'Políticas de operación Ingeniería Biomédica',
-        version: '1.0',
-        fecha_aprobacion: '2026-01-15',
-        url_recuperacion: 'https://docs.google.com/document/d/1VC3dlTgl8NE-ELpRDxDOgF7Pehx6qGhA/edit',
-      },
-      {
-        id: 'doc-2',
-        tipo_documento: 'Manual',
-        codigo: 'IBM-A-02',
-        titulo: 'Manual de Tecnovigilancia y Mantenimiento Biomédico',
-        version: '1.0',
-        fecha_aprobacion: '2026-02-10',
-        url_recuperacion: 'https://www.invima.gov.co',
-      },
-    ]
+    return []
   }
   if (source === 'perfiles') {
     return [
