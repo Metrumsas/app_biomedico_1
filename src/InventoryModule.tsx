@@ -41,7 +41,6 @@ import {
   generarHojaVidaPdf,
   generarReporteMantenimientoPdf,
 } from './lib/biomedico-pdf'
-import { calcularProximoMantenimiento } from './lib/metrology-engine'
 import { errorMessage } from './lib/portal-api'
 import type { Profile } from './lib/portal-api'
 
@@ -146,10 +145,8 @@ export default function InventoryModule({
           : generatedCode || generarCodigoInternoUnico(data.inventario.rows)
       const codigoInventario = String(form.get('codigo_inventario') ?? '').trim() || 'No registra'
       const frecuencia = String(form.get('frecuencia_mantenimiento') ?? 'Cuatrimestral').trim()
-      const ultimoMant = String(form.get('ultimo_mantenimiento') ?? '').trim()
-      const proximoMant =
-        String(form.get('proximo_mantenimiento') ?? '').trim() ||
-        (ultimoMant ? calcularProximoMantenimiento(ultimoMant, frecuencia) : '')
+      const ultimoMant = editing ? text(editing, 'ultimo_mantenimiento') : ''
+      const proximoMant = editing ? text(editing, 'proximo_mantenimiento') : ''
 
       const today = new Date().toISOString().slice(0, 10)
       const statusInv =
@@ -876,14 +873,6 @@ export default function InventoryModule({
                   </select>
                 </label>
                 <label className="form-field" style={{ margin: 0 }}>
-                  <span>Último Mantenimiento</span>
-                  <input type="date" name="ultimo_mantenimiento" defaultValue={text(editing, 'ultimo_mantenimiento')} />
-                </label>
-                <label className="form-field" style={{ margin: 0 }}>
-                  <span>Próximo Mantenimiento</span>
-                  <input type="date" name="proximo_mantenimiento" defaultValue={text(editing, 'proximo_mantenimiento')} />
-                </label>
-                <label className="form-field" style={{ margin: 0 }}>
                   <span>Estado del Activo</span>
                   <select name="estado" defaultValue={text(editing, 'estado') || 'Activo'}>
                     {ESTADOS_EQUIPO.map(e => (
@@ -924,15 +913,16 @@ export default function InventoryModule({
                   <span>Vida Útil (Años)</span>
                   <input type="number" name="vida_util" defaultValue={text(editing, 'vida_util') || '5'} min={1} max={30} />
                 </label>
-                <label className="form-field" style={{ margin: 0 }}>
-                  <span>Accesorios y Componentes</span>
-                  <input
-                    name="accesorios"
-                    defaultValue={text(editing, 'accesorios')}
-                    placeholder="Ej. Cable de poder, brazalete adulto..."
-                  />
-                </label>
               </div>
+
+              <label className="form-field" style={{ margin: 0 }}>
+                <span>Accesorios y Componentes</span>
+                <input
+                  name="accesorios"
+                  defaultValue={text(editing, 'accesorios')}
+                  placeholder="Ej. Cable de poder, brazalete adulto, sensor SpO2..."
+                />
+              </label>
 
               <label className="form-field" style={{ margin: 0 }}>
                 <span>Generalidades (Función, cuidados, limpieza y rutina preventiva)</span>
