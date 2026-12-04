@@ -9,7 +9,7 @@ En tu nuevo proyecto de **Supabase**, ve a **Authentication → Email Templates*
 ## 1. Plantilla: Invite user (Invitación y Registro de Datos en Personal)
 
 - **Subject (Asunto):**
-  `[González Flórez · Biomédica] Invitación para completar tu registro y activar tu cuenta`
+  `González Flórez · Ingeniería Biomédica — Invitación para activar tu cuenta`
 - **Body (Source HTML):**
 
 ```html
@@ -57,7 +57,7 @@ En tu nuevo proyecto de **Supabase**, ve a **Authentication → Email Templates*
 ## 2. Plantilla: Reset Password (Restaurar Contraseña y Desbloqueo de Seguridad)
 
 - **Subject (Asunto):**
-  `[González Flórez · Biomédica] Solicitud para restablecer tu contraseña y desbloquear acceso`
+  `González Flórez · Ingeniería Biomédica — Restablecer contraseña y desbloquear acceso`
 - **Body (Source HTML):**
 
 ```html

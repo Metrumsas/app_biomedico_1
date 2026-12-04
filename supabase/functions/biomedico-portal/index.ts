@@ -156,6 +156,42 @@ Deno.serve(async req => {
     // ========================================================================
     // ACCIONES PÚBLICAS DE SEGURIDAD EN EL LOGIN (BLOQUEO TRAS 3 INTENTOS)
     // ========================================================================
+    // 0. PREVISUALIZACIÓN DE CORREO DE INVITACIÓN (CON CODIFICACIÓN UTF-8 Y ASUNTO UNIFICADO)
+    if (action === 'preview-invite') {
+      const correo = String(body.correo ?? SUPERADMIN_EMAIL).trim().toLowerCase()
+      const nombre = String(body.nombre_completo ?? 'Jonathan Martinez Bedoya').trim()
+      const rolLabel = 'Operativa (Ingeniería Biomédica)'
+      const activationUrl = `${appUrl}/activar-cuenta?type=invite`
+
+      const htmlInvite = buildCorporateEmailShell({
+        appUrl,
+        badge: 'INVITACIÓN OFICIAL · PLATAFORMA BIOMÉDICA',
+        title: 'Bienvenido(a) al Sistema de Ingeniería Biomédica',
+        greeting: `Hola, ${nombre}:`,
+        bodyHtml: `
+          <p>El administrador de <strong>González Flórez · Radiología Especializada (Metrum SAS)</strong> ha creado una solicitud de acceso para ti con el rol de:</p>
+          <p style="margin:14px 0;"><span style="display:inline-block;padding:6px 14px;border-radius:9999px;background-color:#EBFEFF;border:1px solid #13D3F7;color:#007DFC;font-weight:800;font-size:13px;">Rol asignado: ${escapeHtml(rolLabel)}</span></p>
+          <p>Para activar tu cuenta y alimentar tu ficha en el módulo de <strong>Personal</strong>, haz clic en el botón inferior para:</p>
+          <ol style="margin:10px 0 16px;padding-left:20px;">
+            <li>Registrar tu <strong>Número de Identificación</strong>, <strong>Teléfono</strong>, <strong>Cargo</strong> y <strong>Registro Sanitario INVIMA (RH)</strong>.</li>
+            <li>Registrar tu <strong>Firma Digital</strong> para reportes y certificados.</li>
+            <li>Crear tu <strong>Contraseña Personal de Acceso</strong>.</li>
+          </ol>
+        `,
+        ctaLabel: 'COMPLETAR MIS DATOS Y ACTIVAR CUENTA',
+        ctaUrl: activationUrl,
+        footerNote:
+          'Este enlace de invitación es personal y de un solo uso. Si vence antes de que completes tu registro, solicita al administrador que lo reenvíe.',
+      })
+
+      await sendSmtpEmail(
+        correo,
+        'González Flórez · Ingeniería Biomédica — Invitación para activar tu cuenta',
+        htmlInvite,
+      )
+      return jsonResponse({ ok: true })
+    }
+
     if (action === 'notify-lockout') {
       const correo = String(body.correo ?? '').trim().toLowerCase()
       const nombre = String(body.nombre_completo ?? correo).trim()
@@ -193,7 +229,7 @@ Deno.serve(async req => {
 
       await sendSmtpEmail(
         correo,
-        '[González Flórez · Biomédica] Alerta de Seguridad: Cuenta bloqueada por intentos fallidos',
+        'González Flórez · Ingeniería Biomédica — Alerta de seguridad: Cuenta bloqueada por intentos fallidos',
         html,
       )
 
@@ -344,7 +380,7 @@ Deno.serve(async req => {
 
       const sentBySmtp = await sendSmtpEmail(
         email,
-        `[González Flórez · Biomédica] Invitación para activar tu cuenta (${rolLabel})`,
+        'González Flórez · Ingeniería Biomédica — Invitación para activar tu cuenta',
         htmlInvite,
       )
 
