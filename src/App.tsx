@@ -42,8 +42,8 @@ import {
 } from './OperationalModules'
 
 const modules = [
-  { id: 'inventario', label: 'Inventario', icon: Package, superAdminOnly: false },
   { id: 'dashboard', label: 'Resumen general', icon: LayoutDashboard, superAdminOnly: false },
+  { id: 'inventario', label: 'Inventario', icon: Package, superAdminOnly: false },
   { id: 'mantenimiento', label: 'Mantenimiento', icon: Wrench, superAdminOnly: false },
   { id: 'calibracion', label: 'Calibración', icon: Gauge, superAdminOnly: false },
   { id: 'solicitudes', label: 'Solicitudes', icon: AlertTriangle, superAdminOnly: false },
