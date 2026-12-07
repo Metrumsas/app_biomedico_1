@@ -11,6 +11,7 @@ import {
   Plus,
   QrCode,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   Wrench,
@@ -45,7 +46,7 @@ import {
   generarHojaVidaPdf,
   generarReporteMantenimientoPdf,
 } from './lib/biomedico-pdf'
-import { errorMessage } from './lib/portal-api'
+import { errorMessage, portalRequest } from './lib/portal-api'
 import type { Profile } from './lib/portal-api'
 
 const TIPOS_ANEXO_SUGERIDOS = [
@@ -118,6 +119,13 @@ export default function InventoryModule({
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<DataRow | null>(null)
   const [generatedCode, setGeneratedCode] = useState<string>('')
+  const [nombreEquipoForm, setNombreEquipoForm] = useState<string>('')
+  const [marcaForm, setMarcaForm] = useState<string>('')
+  const [modeloForm, setModeloForm] = useState<string>('')
+  const [serieForm, setSerieForm] = useState<string>('')
+  const [accesoriosForm, setAccesoriosForm] = useState<string>('')
+  const [generalidadesForm, setGeneralidadesForm] = useState<string>('')
+  const [generatingAi, setGeneratingAi] = useState<boolean>(false)
   const [fotoEquipoFile, setFotoEquipoFile] = useState<File | null>(null)
   const [fotoPreviewUrl, setFotoPreviewUrl] = useState<string>('')
   const [frecuenciaMantForm, setFrecuenciaMantForm] = useState<string>('')
@@ -171,6 +179,13 @@ export default function InventoryModule({
   function openNew() {
     setEditing(null)
     setGeneratedCode(generarCodigoInternoUnico(data.inventario.rows))
+    setNombreEquipoForm('')
+    setMarcaForm('')
+    setModeloForm('')
+    setSerieForm('')
+    setAccesoriosForm('')
+    setGeneralidadesForm('')
+    setGeneratingAi(false)
     setFotoEquipoFile(null)
     setFotoPreviewUrl('')
     setFrecuenciaMantForm('')
@@ -204,6 +219,13 @@ export default function InventoryModule({
 
     setEditing(eq)
     setGeneratedCode(eqCode || generarCodigoInternoUnico(data.inventario.rows))
+    setNombreEquipoForm(text(eq, 'nombre'))
+    setMarcaForm(text(eq, 'marca'))
+    setModeloForm(text(eq, 'modelo'))
+    setSerieForm(text(eq, 'serie'))
+    setAccesoriosForm(text(eq, 'accesorios'))
+    setGeneralidadesForm(text(eq, 'generalidades'))
+    setGeneratingAi(false)
     setFotoEquipoFile(null)
     setFotoPreviewUrl(text(eq, 'imagen_url'))
     setFrecuenciaMantForm(text(eq, 'frecuencia_mantenimiento'))
@@ -221,6 +243,42 @@ export default function InventoryModule({
     setAnexoInputError('')
     setError('')
     setModalOpen(true)
+  }
+
+  async function handleGenerateGeneralidadesAi() {
+    setError('')
+    if (!nombreEquipoForm.trim()) {
+      setError('Ingresa primero el Nombre del Equipo Biomédico (y preferiblemente Marca y Modelo) para generar las Generalidades con IA.')
+      return
+    }
+    setGeneratingAi(true)
+    try {
+      const upperName = nombreEquipoForm.trim().toUpperCase()
+      const matchedProto = data.protocolosPreventivos.rows.find(p => {
+        const tipo = text(p, 'equipo_tipo').trim().toUpperCase()
+        return tipo && (upperName.includes(tipo) || tipo.includes(upperName))
+      })
+      const rutinaProtocolo = matchedProto ? text(matchedProto, 'rutina') : ''
+
+      const res = await portalRequest<{ ok: boolean; generalidades: string }>({
+        action: 'generate-generalidades',
+        equipo: nombreEquipoForm.trim(),
+        marca: marcaForm.trim(),
+        modelo: modeloForm.trim(),
+        serie: serieForm.trim(),
+        frecMant: frecuenciaMantForm.trim(),
+        frecCal: frecuenciaCalForm.trim(),
+        rutinaProtocolo,
+      })
+
+      if (res.generalidades) {
+        setGeneralidadesForm(res.generalidades)
+      }
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setGeneratingAi(false)
+    }
   }
 
   function handleSaveDraftAnexo() {
@@ -361,17 +419,17 @@ export default function InventoryModule({
       const payload: DataRow = {
         codigo_interno: codigoInterno,
         codigo_inventario: codigoInventario,
-        nombre: normalizeGroupText(String(form.get('nombre') ?? '')),
-        marca: String(form.get('marca') ?? '').trim(),
-        modelo: String(form.get('modelo') ?? '').trim(),
-        serie: String(form.get('serie') ?? '').trim(),
+        nombre: normalizeGroupText(nombreEquipoForm || String(form.get('nombre') ?? '')),
+        marca: (marcaForm || String(form.get('marca') ?? '')).trim(),
+        modelo: (modeloForm || String(form.get('modelo') ?? '')).trim(),
+        serie: (serieForm || String(form.get('serie') ?? '')).trim(),
         nivel_riesgo: String(form.get('nivel_riesgo') ?? '').trim(),
         registro_invima: String(form.get('registro_invima') ?? '').trim() || 'No aplica',
         sede: sedeClean,
         servicio: servicioClean,
         localizacion: String(form.get('localizacion') ?? '').trim(),
-        accesorios: String(form.get('accesorios') ?? '').trim(),
-        generalidades: String(form.get('generalidades') ?? '').trim(),
+        accesorios: (accesoriosForm || String(form.get('accesorios') ?? '')).trim(),
+        generalidades: (generalidadesForm || String(form.get('generalidades') ?? '')).trim(),
         frecuencia_mantenimiento: frecuencia,
         meses_mantenimiento: mesesMantenimiento,
         frecuencia_calibracion: freqCalibracion,
@@ -912,7 +970,8 @@ export default function InventoryModule({
                     <input
                       name="nombre"
                       list="catalogo-nombres-eq"
-                      defaultValue={text(editing, 'nombre')}
+                      value={nombreEquipoForm}
+                      onChange={e => setNombreEquipoForm(e.target.value)}
                       placeholder="Ej. MONITOR DE SIGNOS VITALES"
                       required
                     />
@@ -1055,7 +1114,8 @@ export default function InventoryModule({
                   <span>Marca *</span>
                   <input
                     name="marca"
-                    defaultValue={text(editing, 'marca')}
+                    value={marcaForm}
+                    onChange={e => setMarcaForm(e.target.value)}
                     placeholder="Ej. MINDRAY, WELCH ALLYN..."
                     required
                   />
@@ -1064,7 +1124,8 @@ export default function InventoryModule({
                   <span>Modelo *</span>
                   <input
                     name="modelo"
-                    defaultValue={text(editing, 'modelo')}
+                    value={modeloForm}
+                    onChange={e => setModeloForm(e.target.value)}
                     placeholder="Ej. BS-380 o No registra"
                     required
                   />
@@ -1073,7 +1134,8 @@ export default function InventoryModule({
                   <span>Número de Serie *</span>
                   <input
                     name="serie"
-                    defaultValue={text(editing, 'serie')}
+                    value={serieForm}
+                    onChange={e => setSerieForm(e.target.value)}
                     placeholder="Ej. S/N o No registra"
                     required
                   />
@@ -1312,21 +1374,53 @@ export default function InventoryModule({
                 <span>Accesorios y Componentes</span>
                 <input
                   name="accesorios"
-                  defaultValue={text(editing, 'accesorios')}
+                  value={accesoriosForm}
+                  onChange={e => setAccesoriosForm(e.target.value)}
                   placeholder="Ej. Cable de poder, brazalete adulto, sensor SpO2..."
                 />
               </label>
 
-              <label className="form-field" style={{ margin: 0 }}>
-                <span>Generalidades (Función, cuidados, limpieza y rutina preventiva) *</span>
+              <div className="form-field" style={{ margin: 0 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    marginBottom: 6,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span>Generalidades (Función, cuidados, limpieza y rutina preventiva) *</span>
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    disabled={generatingAi}
+                    onClick={() => void handleGenerateGeneralidadesAi()}
+                    style={{
+                      minHeight: 30,
+                      padding: '5px 12px',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      background: 'linear-gradient(135deg, #EBFEFF, #E0F2FE)',
+                      color: '#007DFC',
+                      border: '1px solid #13D3F7',
+                      borderRadius: 99,
+                    }}
+                  >
+                    <Sparkles size={14} />{' '}
+                    {generatingAi ? 'Redactando con IA (gpt-4.1-mini)…' : 'Generar Generalidades con IA'}
+                  </button>
+                </div>
                 <textarea
                   name="generalidades"
-                  rows={3}
-                  defaultValue={text(editing, 'generalidades')}
-                  placeholder="Describe la función del equipo, cuidados generales, rutina de limpieza y desinfección..."
+                  rows={8}
+                  value={generalidadesForm}
+                  onChange={e => setGeneralidadesForm(e.target.value)}
+                  placeholder="Haz clic en 'Generar Generalidades con IA' después de llenar Nombre, Marca, Modelo y Frecuencias, o redacta la descripción aquí..."
                   required
                 />
-              </label>
+              </div>
 
               {/* BLOQUE 4: Anexos y Soportes Documentales del Equipo (PDF) */}
               <div

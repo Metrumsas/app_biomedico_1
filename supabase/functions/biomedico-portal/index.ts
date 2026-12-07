@@ -299,6 +299,133 @@ Deno.serve(async req => {
       .eq('id', userData.user.id)
       .maybeSingle()
 
+    const isAuthorizedUser =
+      callerProfile &&
+      !callerProfile.bloqueado &&
+      (callerProfile.rol === 'ti' || callerProfile.rol === 'operativa')
+
+    if (!isAuthorizedUser) {
+      return jsonResponse(
+        {
+          error: 'Tu cuenta no cuenta con permisos activos para realizar esta acción.',
+        },
+        403,
+      )
+    }
+
+    // 0.2 GENERAR GENERALIDADES DEL EQUIPO BIOMÉDICO CON IA (OPENAI gpt-4.1-mini + RESPALDO BIOMÉDICO)
+    if (action === 'generate-generalidades') {
+      const equipo = String(body.equipo ?? '').trim()
+      const marca = String(body.marca ?? '').trim()
+      const modelo = String(body.modelo ?? '').trim()
+      const serie = String(body.serie ?? '').trim()
+      const frecMant = String(body.frecMant ?? '').trim()
+      const frecCal = String(body.frecCal ?? '').trim()
+      const rutinaProtocolo = String(body.rutinaProtocolo ?? '').trim()
+
+      if (!equipo) {
+        return jsonResponse({ error: 'Ingresa al menos el Nombre del Equipo Biomédico para generar las generalidades.' }, 400)
+      }
+
+      const prompt = `
+Eres un ingeniero biomédico y debes redactar una descripción clara, completa y profesional de un equipo médico para un inventario institucional.
+
+Datos del equipo:
+- Nombre del equipo: ${equipo}
+- Marca: ${marca || 'No especificada'}
+- Modelo: ${modelo || 'No especificado'}
+- Número de serie: ${serie || 'No especificado'}
+- Frecuencia de mantenimiento preventivo: ${frecMant || 'Según cronograma institucional'}
+- Frecuencia de calibración: ${frecCal || 'Según aplique'}
+${rutinaProtocolo ? `- Rutina institucional de referencia: ${rutinaProtocolo}` : ''}
+
+Con esta información, escribe un texto estructurado en español con los siguientes apartados en este orden (usa los títulos tal cual):
+
+1. FUNCIÓN DEL EQUIPO
+   Explica para qué se utiliza el equipo, el tipo de pacientes y la importancia de este.
+
+2. ACCESORIOS Y COMPONENTES PRINCIPALES
+   Enumera los accesorios y componentes típicos que requiere el equipo para funcionar (cables, sensores, sondas, mangueras, módulos, filtros, etc.), adaptado al tipo de equipo.
+
+3. CUIDADOS GENERALES DEL EQUIPO
+   Indica recomendaciones para el uso seguro, transporte, conexión eléctrica, ubicación y protección física (evitar golpes, humedad, líquidos, variaciones eléctricas, etc.).
+
+4. RUTINA DE LIMPIEZA Y DESINFECCIÓN
+   Describe una rutina básica de limpieza y desinfección de superficies y partes en contacto con el paciente, sin mencionar marcas comerciales de desinfectantes.
+
+5. RUTINA DE MANTENIMIENTO PREVENTIVO
+   Resume las actividades generales de mantenimiento preventivo (inspección visual, revisión de cables y conectores, pruebas funcionales, verificación de alarmas y parámetros, calibraciones) e incluye la frecuencia de mantenimiento y calibración indicada en los datos.
+
+6. ADVERTENCIAS Y RECOMENDACIONES
+   Indica signos de falla o comportamientos anormales que deben reportarse al área de biomédica y aclara que esta descripción es una guía general que no reemplaza el manual del fabricante ni los protocolos institucionales.
+
+No inventes modelos específicos ni datos numéricos que no aparezcan en la información; puedes usar términos generales cuando falte algún dato. Redacta en un tono formal pero comprensible para personal asistencial y de mantenimiento.
+`.trim()
+
+      const openAiKey = Deno.env.get('OPENAI_API_KEY') ?? ''
+      const openAiModel = Deno.env.get('OPENAI_MODEL') ?? 'gpt-4.1-mini'
+
+      if (openAiKey) {
+        try {
+          const aiResp = await fetch('https://api.openai.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${openAiKey}`,
+            },
+            body: JSON.stringify({
+              model: openAiModel,
+              messages: [
+                {
+                  role: 'system',
+                  content: 'Eres un ingeniero biomédico experto en equipos médicos y redacción técnica en español.',
+                },
+                { role: 'user', content: prompt },
+              ],
+            }),
+          })
+
+          const aiJson = await aiResp.json()
+          const content = aiJson?.choices?.[0]?.message?.content?.trim()
+          if (content) {
+            return jsonResponse({ ok: true, generalidades: content, source: 'openai' })
+          }
+        } catch (_err) {
+          // Si OpenAI falla por red o cuota, continuamos con el respaldo biomédico estructurado
+        }
+      }
+
+      const fallbackText = `1. FUNCIÓN DEL EQUIPO
+El equipo ${equipo} (Marca: ${marca || 'Genérica'}, Modelo: ${modelo || 'Estándar'}) es un dispositivo biomédico empleado en la atención clínica para apoyar los procesos de diagnóstico, monitoreo o tratamiento seguro de los pacientes, garantizando precisión operativa y confiabilidad asistencial.
+
+2. ACCESORIOS Y COMPONENTES PRINCIPALES
+- Unidad principal del equipo ${equipo}.
+- Cable de alimentación de grado hospitalario y/o sistema de baterías internas.
+- Sensores, transductores, mangueras, conectores o aplicadores propios del modelo ${modelo || 'del equipo'}.
+- Panel de control, indicadores visuales y chasis de protección.
+
+3. CUIDADOS GENERALES DEL EQUIPO
+- Conectar únicamente a tomas eléctricas reguladas con polo a tierra verificado.
+- Ubicar sobre superficies firmes, niveladas y libres de humedad, calor excesivo o radiación directa.
+- Evitar tirones, dobleces bruscos o aplastamiento de cables, mangueras y transductores.
+- No colocar recipientes con líquidos sobre el chasis ni obstruir las rejillas de ventilación.
+
+4. RUTINA DE LIMPIEZA Y DESINFECCIÓN
+- Apagar y desconectar el equipo de la red eléctrica antes de iniciar la limpieza.
+- Limpiar las superficies externas con un paño suave ligeramente humedecido con detergente enzimático neutro o desinfectante hospitalario de nivel intermedio, sin rociar líquidos directamente sobre el equipo.
+- Desinfectar los accesorios o partes en contacto con el paciente tras cada atención siguiendo el protocolo institucional de bioseguridad y dejar secar completamente antes de su nuevo uso.
+
+5. RUTINA DE MANTENIMIENTO PREVENTIVO
+${rutinaProtocolo ? `Actividades del protocolo preventivo: ${rutinaProtocolo}` : 'Inspección física externa e interna, limpieza integral de componentes electrónicos y mecánicos, verificación de cable de poder, conectores, controles, alarmas e indicadores, ajuste de piezas y pruebas funcionales completas.'}
+- Frecuencia de mantenimiento preventivo programada: ${frecMant || 'Según cronograma anual'}.
+- Frecuencia de calibración / verificación metrológica: ${frecCal || 'No aplica'}.
+
+6. ADVERTENCIAS Y RECOMENDACIONES
+Reportar de inmediato al área de Ingeniería Biomédica cualquier mensaje de error, calentamiento anormal, ruido inusual, daño en cables/conectores o lecturas inconsistentes, absteniéndose de utilizar el equipo en pacientes hasta su revisión técnica. Esta descripción constituye una guía general institucional y no reemplaza el manual de usuario del fabricante.`
+
+      return jsonResponse({ ok: true, generalidades: fallbackText, source: 'fallback' })
+    }
+
     const isSuperAdmin =
       callerEmail === SUPERADMIN_EMAIL &&
       callerProfile &&
