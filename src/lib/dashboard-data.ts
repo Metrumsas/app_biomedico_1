@@ -290,7 +290,31 @@ export function extractServiciosList(data: DashboardData, sedeFiltro?: string): 
       seen.set(clean, clean)
     }
   }
-  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'es'))
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }))
+}
+
+export function extractLocalizacionesList(data: DashboardData, sedeFiltro?: string, servicioFiltro?: string): string[] {
+  const sedeKey = sedeFiltro && sedeFiltro !== 'Todas' ? sedeFiltro.trim().toLowerCase() : ''
+  const servKey = servicioFiltro ? servicioFiltro.trim().toLowerCase() : ''
+
+  const matchRow = (row: DataRow) => {
+    if (sedeKey && text(row, 'sede').trim().toLowerCase() !== sedeKey) return false
+    if (servKey && text(row, 'servicio').trim().toLowerCase() !== servKey) return false
+    return true
+  }
+
+  const fromEquipos = data.inventario.rows.filter(matchRow).map(e => text(e, 'localizacion').trim()).filter(Boolean)
+  const fromReportes = data.reportesMantenimiento.rows.filter(matchRow).map(r => text(r, 'localizacion').trim()).filter(Boolean)
+  const fromRep = data.repuestosCotizar.rows.filter(matchRow).map(r => text(r, 'localizacion').trim()).filter(Boolean)
+
+  const seen = new Map<string, string>()
+  for (const item of [...fromEquipos, ...fromReportes, ...fromRep]) {
+    const clean = item.replace(/\s+/g, ' ').trim().toUpperCase()
+    if (clean && !seen.has(clean)) {
+      seen.set(clean, clean)
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }))
 }
 
 export function qrImageUrl(code: string, size = 160): string {

@@ -32,6 +32,7 @@ import {
 import {
   dateLabel,
   deleteRecord,
+  extractLocalizacionesList,
   extractSedesList,
   extractServiciosList,
   normalizeGroupText,
@@ -149,6 +150,7 @@ export default function InventoryModule({
 
   const sedesList = extractSedesList(data)
   const serviciosList = extractServiciosList(data)
+  const localizacionesList = extractLocalizacionesList(data)
   const tiposAnexoList = extractTiposAnexoEquipo(data)
 
   const allEquipos = data.inventario.rows.filter(r =>
@@ -175,9 +177,58 @@ export default function InventoryModule({
       text(eq, 'serie'),
       text(eq, 'sede'),
       text(eq, 'servicio'),
+      text(eq, 'localizacion'),
       text(eq, 'registro_invima'),
     ].some(v => v.toLowerCase().includes(normalizedQuery))
   })
+
+  // Agrupación por Servicio / Área (orden alfabético/numérico natural) y orden interno por Localización y Nombre
+  const groupedByService = (() => {
+    const map = new Map<string, DataRow[]>()
+    for (const eq of filtered) {
+      const srv = normalizeGroupText(text(eq, 'servicio')) || 'SIN SERVICIO ASIGNADO'
+      const list = map.get(srv) ?? []
+      list.push(eq)
+      map.set(srv, list)
+    }
+
+    return Array.from(map.entries())
+      .sort(([a], [b]) => a.localeCompare(b, 'es', { numeric: true }))
+      .map(([servicioName, rows]) => {
+        const sortedRows = [...rows].sort((a, b) => {
+          const locA = normalizeGroupText(text(a, 'localizacion')) || 'ZZZZ'
+          const locB = normalizeGroupText(text(b, 'localizacion')) || 'ZZZZ'
+          const cmpLoc = locA.localeCompare(locB, 'es', { numeric: true })
+          if (cmpLoc !== 0) return cmpLoc
+          return text(a, 'nombre').localeCompare(text(b, 'nombre'), 'es', { numeric: true })
+        })
+
+        // También contamos todos los equipos de este servicio en la base total (para saber cuántos son activos/inactivos)
+        const allInService = data.inventario.rows.filter(r => {
+          if (selectedSede !== 'Todas' && text(r, 'sede') !== selectedSede) return false
+          return (normalizeGroupText(text(r, 'servicio')) || 'SIN SERVICIO ASIGNADO') === servicioName
+        })
+
+        const activosCount = allInService.filter(r => text(r, 'estado') !== 'Inactivo').length
+        const inactivosCount = allInService.filter(r => text(r, 'estado') === 'Inactivo').length
+        const funcionalesCount = sortedRows.filter(
+          r => !text(r, 'estado_funcionamiento') || text(r, 'estado_funcionamiento') === 'Normal funcionamiento',
+        ).length
+        const enRevisionCount = sortedRows.length - funcionalesCount
+        const sedesDelGrupo = Array.from(new Set(sortedRows.map(r => text(r, 'sede')).filter(Boolean))).join(', ')
+
+        return {
+          servicioName,
+          sedesDelGrupo,
+          rows: sortedRows,
+          totalVisible: sortedRows.length,
+          activosCount,
+          inactivosCount,
+          funcionalesCount,
+          enRevisionCount,
+        }
+      })
+  })()
 
   function openNew() {
     setEditing(null)
@@ -418,6 +469,7 @@ export default function InventoryModule({
 
       const sedeClean = String(form.get('sede') ?? '').trim().replace(/\s+/g, ' ')
       const servicioClean = normalizeGroupText(String(form.get('servicio') ?? ''))
+      const localizacionClean = normalizeGroupText(String(form.get('localizacion') ?? ''))
 
       const payload: DataRow = {
         codigo_interno: codigoInterno,
@@ -430,7 +482,7 @@ export default function InventoryModule({
         registro_invima: String(form.get('registro_invima') ?? '').trim() || 'No aplica',
         sede: sedeClean,
         servicio: servicioClean,
-        localizacion: String(form.get('localizacion') ?? '').trim(),
+        localizacion: localizacionClean,
         accesorios: (accesoriosForm || String(form.get('accesorios') ?? '')).trim(),
         generalidades: (generalidadesForm || String(form.get('generalidades') ?? '')).trim(),
         frecuencia_mantenimiento: frecuencia,
@@ -676,185 +728,290 @@ export default function InventoryModule({
         </div>
       </section>
 
-      {/* Tabla principal de equipos */}
+      {/* Tabla principal de equipos agrupada por Servicio y ordenada por Localización */}
       <section className="panel records-panel">
         <div className="records-toolbar">
           <div>
-            <h2>Listado de Equipos ({filtered.length})</h2>
-            <p>Haz clic en cualquier equipo para abrir su Hoja de Vida completa, Anexos, QR, Reportes y Certificados.</p>
+            <h2>
+              Listado de Equipos Agrupado por Servicio ({filtered.length}{' '}
+              {filtered.length === 1 ? 'equipo' : 'equipos'} en {groupedByService.length}{' '}
+              {groupedByService.length === 1 ? 'servicio' : 'servicios'})
+            </h2>
+            <p>
+              Equipos organizados por Servicio / Área y ordenados por Localización específica. Haz clic en cualquier equipo para abrir su Hoja de Vida completa, Anexos, QR, Reportes y Certificados.
+            </p>
           </div>
         </div>
-        <div className="table-scroll">
-          <table className="records-table">
-            <thead>
-              <tr>
-                <th>Status</th>
-                <th>Activo / Código</th>
-                <th>Nombre del Equipo</th>
-                <th>Marca / Modelo / Serie</th>
-                <th>Riesgo / INVIMA</th>
-                <th>Sede / Servicio</th>
-                <th>Próximo Mant.</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map(eq => {
-                const eqId = text(eq, 'id')
-                const eqCode = text(eq, 'codigo_interno')
-                const isRed = text(eq, 'status_inventario') === 'Red'
-                return (
-                  <tr key={eqId} style={{ cursor: 'pointer' }} onClick={() => setDetailEquipo(eq)}>
-                    <td>
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                          padding: '3px 9px',
-                          borderRadius: 99,
-                          fontSize: 11.5,
-                          fontWeight: 700,
-                          background: isRed ? '#fee2e2' : '#dcfce7',
-                          color: isRed ? '#b91c1c' : '#15803d',
-                        }}
-                      >
-                        <span
-                          style={{
-                            width: 7,
-                            height: 7,
-                            borderRadius: 99,
-                            background: isRed ? '#ef4444' : '#22c55e',
-                          }}
-                        />
-                        {text(eq, 'estado_funcionamiento') || 'Activo'}
+
+        {groupedByService.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {groupedByService.map(group => (
+              <div
+                key={group.servicioName}
+                style={{
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                  background: '#ffffff',
+                }}
+              >
+                {/* Subtítulo / Encabezado del Servicio con contadores */}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    padding: '10px 16px',
+                    background: 'linear-gradient(90deg, #EBFEFF 0%, #F8FAFC 100%)',
+                    borderBottom: '1px solid #cbd5e1',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        width: 9,
+                        height: 9,
+                        borderRadius: 99,
+                        background: '#1089FE',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <strong style={{ fontSize: 13.5, color: '#0A2540', letterSpacing: '0.01em' }}>
+                      SERVICIO: {group.servicioName}
+                    </strong>
+                    {group.sedesDelGrupo && (
+                      <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>
+                        (Sede: {group.sedesDelGrupo})
                       </span>
-                    </td>
-                    <td>
-                      <strong style={{ color: '#007DFC' }}>{eqCode}</strong>
-                      <div style={{ fontSize: 11, color: '#64748b' }}>
-                        Inv: {text(eq, 'codigo_inventario') || 'No registra'}
-                      </div>
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        {text(eq, 'imagen_url') && (
-                          <img
-                            src={text(eq, 'imagen_url')}
-                            alt={text(eq, 'nombre')}
-                            title="Haz clic para ver la fotografía completa"
-                            onClick={e => {
-                              e.stopPropagation()
-                              setLightbox({
-                                src: text(eq, 'imagen_url'),
-                                title: `Fotografía del Equipo · ${text(eq, 'nombre')}`,
-                                subtitle: `${eqCode} · ${text(eq, 'sede')} · ${text(eq, 'servicio')}`,
-                              })
-                            }}
-                            style={{
-                              width: 40,
-                              height: 40,
-                              borderRadius: 8,
-                              objectFit: 'cover',
-                              border: '1px solid #cbd5e1',
-                              flexShrink: 0,
-                              cursor: 'zoom-in',
-                            }}
-                          />
-                        )}
-                        <div>
-                          <strong>{text(eq, 'nombre')}</strong>
-                          <div style={{ fontSize: 11, color: '#64748b' }}>
-                            {text(eq, 'frecuencia_mantenimiento')} · Cal: {text(eq, 'frecuencia_calibracion')}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td>
-                      <div>{text(eq, 'marca')} · {text(eq, 'modelo')}</div>
-                      <div style={{ fontSize: 11, color: '#64748b' }}>S/N: {text(eq, 'serie')}</div>
-                    </td>
-                    <td>
-                      <span
-                        style={{
-                          padding: '2px 7px',
-                          borderRadius: 5,
-                          background: '#f1f5f9',
-                          fontWeight: 700,
-                          fontSize: 11,
-                        }}
-                      >
-                        {text(eq, 'nivel_riesgo')}
-                      </span>
-                      <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{text(eq, 'registro_invima')}</div>
-                    </td>
-                    <td>
-                      <strong>{text(eq, 'sede')}</strong>
-                      <div style={{ fontSize: 11.5, color: '#475569' }}>{text(eq, 'servicio')}</div>
-                    </td>
-                    <td>
-                      <div>{dateLabel(text(eq, 'proximo_mantenimiento'))}</div>
-                      <div style={{ fontSize: 11, color: '#64748b' }}>{text(eq, 'meses_mantenimiento')}</div>
-                    </td>
-                    <td onClick={e => e.stopPropagation()}>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          className="button button-secondary"
-                          title="Ver Hoja de Vida y Anexos"
-                          style={{ padding: '5px 8px', minHeight: 30 }}
-                          onClick={() => setDetailEquipo(eq)}
-                        >
-                          <Eye size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="button button-secondary"
-                          title="Descargar Hoja de Vida PDF"
-                          style={{ padding: '5px 8px', minHeight: 30 }}
-                          onClick={() => {
-                            const reps = data.reportesMantenimiento.rows.filter(
-                              r => text(r, 'inventario_id') === eqId || text(r, 'codigo_interno') === eqCode,
-                            )
-                            const cals = data.calibraciones.rows.filter(
-                              c => text(c, 'inventario_id') === eqId || text(c, 'codigo_interno') === eqCode,
-                            )
-                            const anx = data.inventarioAnexos.rows.filter(
-                              a => text(a, 'inventario_id') === eqId || text(a, 'codigo_interno') === eqCode,
-                            )
-                            generarHojaVidaPdf(eq, reps, cals, anx)
-                          }}
-                        >
-                          <FileText size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="button button-secondary"
-                          title="Editar equipo"
-                          style={{ padding: '5px 8px', minHeight: 30 }}
-                          onClick={() => openEdit(eq)}
-                        >
-                          <Edit3 size={14} />
-                        </button>
-                        {user.rol === 'ti' && (
-                          <button
-                            type="button"
-                            className="button button-secondary"
-                            title="Eliminar equipo"
-                            style={{ padding: '5px 8px', minHeight: 30, color: '#b91c1c' }}
-                            onClick={() => void handleDelete(eq)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '3px 10px',
+                        borderRadius: 99,
+                        background: '#E0F2FE',
+                        border: '1px solid #7DD3FC',
+                        color: '#0369A1',
+                      }}
+                    >
+                      Total: {group.totalVisible} {group.totalVisible === 1 ? 'equipo' : 'equipos'}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '3px 10px',
+                        borderRadius: 99,
+                        background: '#DCFCE7',
+                        border: '1px solid #86EFAC',
+                        color: '#15803D',
+                      }}
+                    >
+                      ● {group.activosCount} {group.activosCount === 1 ? 'Activo' : 'Activos'} · {group.funcionalesCount} Funcional{group.funcionalesCount === 1 ? '' : 'es'}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '3px 10px',
+                        borderRadius: 99,
+                        background: group.inactivosCount > 0 || group.enRevisionCount > 0 ? '#FEF2F2' : '#FFFFFF',
+                        border: group.inactivosCount > 0 || group.enRevisionCount > 0 ? '1px solid #FECACA' : '1px solid #E2E8F0',
+                        color: group.inactivosCount > 0 || group.enRevisionCount > 0 ? '#B91C1C' : '#475569',
+                      }}
+                    >
+                      {group.inactivosCount} {group.inactivosCount === 1 ? 'Inactivo' : 'Inactivos'} · {group.enRevisionCount} En revisión / Fuera de servicio
+                    </span>
+                  </div>
+                </div>
+
+                <div className="table-scroll">
+                  <table className="records-table" style={{ margin: 0 }}>
+                    <thead>
+                      <tr>
+                        <th>Status</th>
+                        <th>Activo / Código</th>
+                        <th>Nombre del Equipo</th>
+                        <th>Marca / Modelo / Serie</th>
+                        <th>Riesgo / INVIMA</th>
+                        <th>Localización / Ubicación</th>
+                        <th>Próximo Mant.</th>
+                        <th>Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {group.rows.map(eq => {
+                        const eqId = text(eq, 'id')
+                        const eqCode = text(eq, 'codigo_interno')
+                        const isRed = text(eq, 'status_inventario') === 'Red'
+                        return (
+                          <tr key={eqId} style={{ cursor: 'pointer' }} onClick={() => setDetailEquipo(eq)}>
+                            <td>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '3px 9px',
+                                  borderRadius: 99,
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  background: isRed ? '#fee2e2' : '#dcfce7',
+                                  color: isRed ? '#b91c1c' : '#15803d',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    width: 7,
+                                    height: 7,
+                                    borderRadius: 99,
+                                    background: isRed ? '#ef4444' : '#22c55e',
+                                  }}
+                                />
+                                {text(eq, 'estado_funcionamiento') || 'Activo'}
+                              </span>
+                            </td>
+                            <td>
+                              <strong style={{ color: '#007DFC' }}>{eqCode}</strong>
+                              <div style={{ fontSize: 11, color: '#64748b' }}>
+                                Inv: {text(eq, 'codigo_inventario') || 'No registra'}
+                              </div>
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                {text(eq, 'imagen_url') && (
+                                  <img
+                                    src={text(eq, 'imagen_url')}
+                                    alt={text(eq, 'nombre')}
+                                    title="Haz clic para ver la fotografía completa"
+                                    onClick={e => {
+                                      e.stopPropagation()
+                                      setLightbox({
+                                        src: text(eq, 'imagen_url'),
+                                        title: `Fotografía del Equipo · ${text(eq, 'nombre')}`,
+                                        subtitle: `${eqCode} · ${text(eq, 'sede')} · ${text(eq, 'servicio')}`,
+                                      })
+                                    }}
+                                    style={{
+                                      width: 40,
+                                      height: 40,
+                                      borderRadius: 8,
+                                      objectFit: 'cover',
+                                      border: '1px solid #cbd5e1',
+                                      flexShrink: 0,
+                                      cursor: 'zoom-in',
+                                    }}
+                                  />
+                                )}
+                                <div>
+                                  <strong>{text(eq, 'nombre')}</strong>
+                                  <div style={{ fontSize: 11, color: '#64748b' }}>
+                                    {text(eq, 'frecuencia_mantenimiento')} · Cal: {text(eq, 'frecuencia_calibracion')}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td>
+                              <div>
+                                {text(eq, 'marca')} · {text(eq, 'modelo')}
+                              </div>
+                              <div style={{ fontSize: 11, color: '#64748b' }}>S/N: {text(eq, 'serie')}</div>
+                            </td>
+                            <td>
+                              <span
+                                style={{
+                                  padding: '2px 7px',
+                                  borderRadius: 5,
+                                  background: '#f1f5f9',
+                                  fontWeight: 700,
+                                  fontSize: 11,
+                                }}
+                              >
+                                {text(eq, 'nivel_riesgo')}
+                              </span>
+                              <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                                {text(eq, 'registro_invima')}
+                              </div>
+                            </td>
+                            <td>
+                              <strong>{text(eq, 'localizacion') || 'General del servicio'}</strong>
+                              <div style={{ fontSize: 11.5, color: '#475569' }}>
+                                {text(eq, 'sede')} · {text(eq, 'servicio')}
+                              </div>
+                            </td>
+                            <td>
+                              <div>{dateLabel(text(eq, 'proximo_mantenimiento'))}</div>
+                              <div style={{ fontSize: 11, color: '#64748b' }}>{text(eq, 'meses_mantenimiento')}</div>
+                            </td>
+                            <td onClick={e => e.stopPropagation()}>
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="button button-secondary"
+                                  title="Ver Hoja de Vida y Anexos"
+                                  style={{ padding: '5px 8px', minHeight: 30 }}
+                                  onClick={() => setDetailEquipo(eq)}
+                                >
+                                  <Eye size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button button-secondary"
+                                  title="Descargar Hoja de Vida PDF"
+                                  style={{ padding: '5px 8px', minHeight: 30 }}
+                                  onClick={() => {
+                                    const reps = data.reportesMantenimiento.rows.filter(
+                                      r => text(r, 'inventario_id') === eqId || text(r, 'codigo_interno') === eqCode,
+                                    )
+                                    const cals = data.calibraciones.rows.filter(
+                                      c => text(c, 'inventario_id') === eqId || text(c, 'codigo_interno') === eqCode,
+                                    )
+                                    const anx = data.inventarioAnexos.rows.filter(
+                                      a => text(a, 'inventario_id') === eqId || text(a, 'codigo_interno') === eqCode,
+                                    )
+                                    void generarHojaVidaPdf(eq, reps, cals, anx)
+                                  }}
+                                >
+                                  <FileText size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button button-secondary"
+                                  title="Editar equipo"
+                                  style={{ padding: '5px 8px', minHeight: 30 }}
+                                  onClick={() => openEdit(eq)}
+                                >
+                                  <Edit3 size={14} />
+                                </button>
+                                {user.rol === 'ti' && (
+                                  <button
+                                    type="button"
+                                    className="button button-secondary"
+                                    title="Eliminar equipo"
+                                    style={{ padding: '5px 8px', minHeight: 30, color: '#b91c1c' }}
+                                    onClick={() => void handleDelete(eq)}
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {!filtered.length && (
           <div className="empty-state">
             <Package size={24} />
@@ -1217,7 +1374,17 @@ export default function InventoryModule({
                 </label>
                 <label className="form-field" style={{ margin: 0 }}>
                   <span>Localización específica</span>
-                  <input name="localizacion" defaultValue={text(editing, 'localizacion')} placeholder="Piso / Cubículo" />
+                  <input
+                    name="localizacion"
+                    list="localizaciones-inventario-list"
+                    defaultValue={text(editing, 'localizacion')}
+                    placeholder="Escribe o selecciona piso / cubículo / área..."
+                  />
+                  <datalist id="localizaciones-inventario-list">
+                    {localizacionesList.map(loc => (
+                      <option key={loc} value={loc} />
+                    ))}
+                  </datalist>
                 </label>
 
                 {/* Frecuencia de Mantenimiento + Selección de 1.er Mes con Cálculo Automático */}

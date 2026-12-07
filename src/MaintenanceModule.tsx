@@ -15,6 +15,7 @@ import {
 import {
   dateLabel,
   deleteRecord,
+  extractLocalizacionesList,
   extractSedesList,
   extractServiciosList,
   normalizeGroupText,
@@ -70,6 +71,7 @@ export default function MaintenanceModule({
 
   const sedesList = extractSedesList(data)
   const serviciosList = extractServiciosList(data, sede)
+  const localizacionesList = extractLocalizacionesList(data, sede, servicio)
 
   const protocolos = data.protocolosPreventivos.rows
 
@@ -569,7 +571,17 @@ export default function MaintenanceModule({
                 </label>
                 <label className="form-field">
                   <span>Localización</span>
-                  <input value={localizacion} onChange={e => setLocalizacion(e.target.value)} />
+                  <input
+                    list="localizaciones-mant-list"
+                    value={localizacion}
+                    onChange={e => setLocalizacion(normalizeGroupText(e.target.value))}
+                    placeholder="Escribe o selecciona localización..."
+                  />
+                  <datalist id="localizaciones-mant-list">
+                    {localizacionesList.map(loc => (
+                      <option key={loc} value={loc} />
+                    ))}
+                  </datalist>
                 </label>
               </div>
 
