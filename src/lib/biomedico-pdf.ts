@@ -1,35 +1,89 @@
 import { jsPDF } from 'jspdf'
 import type { DataRow } from './dashboard-data'
-import { dateLabel, text } from './dashboard-data'
+import { dateLabel, qrImageUrl, text } from './dashboard-data'
 import type { PuntoCalibracionMedido } from './metrology-engine'
 
 type Color = [number, number, number]
 const palette = {
   navy: [10, 37, 64] as Color, // #0A2540
   blue: [16, 137, 254] as Color, // #1089FE (Azul Oficial González Flórez)
+  deepBlue: [0, 125, 252] as Color, // #007DFC
+  cyan: [19, 211, 247] as Color, // #13D3F7
   teal: [78, 228, 182] as Color, // #4EE4B6 (Menta Clínico)
+  green: [21, 128, 61] as Color,
+  red: [185, 28, 28] as Color,
   ink: [28, 27, 31] as Color, // #1C1B1F
   muted: [90, 104, 124] as Color,
-  line: [195, 226, 248] as Color,
+  line: [203, 213, 225] as Color, // #CBD5E1
   pale: [235, 254, 255] as Color, // #EBFEFF (Superficie Aqua)
-  softGray: [248, 248, 248] as Color, // #F8F8F8
+  softGray: [248, 250, 252] as Color, // #F8FAFC
+}
+
+type LoadedPdfImage = {
+  dataUrl: string
+  format: 'PNG' | 'JPEG'
+  width: number
+  height: number
+}
+
+const imageCache = new Map<string, LoadedPdfImage | null>()
+
+async function fetchImageForPdf(url: string): Promise<LoadedPdfImage | null> {
+  if (!url) return null
+  if (imageCache.has(url)) return imageCache.get(url) ?? null
+
+  return new Promise(resolve => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width || 300
+        const h = img.naturalHeight || img.height || 300
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(null)
+          return
+        }
+        ctx.drawImage(img, 0, 0, w, h)
+        const dataUrl = canvas.toDataURL('image/png')
+        const result: LoadedPdfImage = { dataUrl, format: 'PNG', width: w, height: h }
+        imageCache.set(url, result)
+        resolve(result)
+      } catch {
+        if (url.startsWith('data:image/')) {
+          const fmt = url.startsWith('data:image/jpeg') || url.startsWith('data:image/jpg') ? 'JPEG' : 'PNG'
+          const fallback: LoadedPdfImage = { dataUrl: url, format: fmt, width: 300, height: 300 }
+          resolve(fallback)
+        } else {
+          resolve(null)
+        }
+      }
+    }
+    img.onerror = () => resolve(null)
+    img.src = url
+  })
 }
 
 export class BiomedicoPdf {
   readonly pdf = new jsPDF({ format: 'a4', unit: 'mm' })
-  private readonly left = 15
-  private readonly width = 180
-  private readonly bottom = 274
+  private readonly left = 14
+  private readonly width = 182
+  private readonly bottom = 273
   private y = 0
   private sectionNumber = 0
   private readonly title: string
   private readonly category: string
   private readonly reference: string
+  private readonly logoImg?: LoadedPdfImage | null
 
-  constructor(title: string, category: string, reference: string) {
+  constructor(title: string, category: string, reference: string, logoImg?: LoadedPdfImage | null) {
     this.title = title
     this.category = category
     this.reference = reference
+    this.logoImg = logoImg
     this.header()
   }
 
@@ -45,19 +99,59 @@ export class BiomedicoPdf {
 
   private header() {
     const pdf = this.pdf
-    pdf.setFillColor(...palette.pale)
-    pdf.roundedRect(this.left, 9, this.width, 21, 3, 3, 'F')
+    // Contenedor principal del encabezado
+    pdf.setFillColor(255, 255, 255)
+    pdf.setDrawColor(...palette.line)
+    pdf.roundedRect(this.left, 8, this.width, 23, 2.5, 2.5, 'FD')
+
+    // Franja lateral azul institucional
     pdf.setFillColor(...palette.blue)
-    pdf.roundedRect(this.left, 9, 3.5, 21, 1.5, 1.5, 'F')
-    this.font(12, true, palette.blue)
-    pdf.text('GONZÁLEZ FLÓREZ · RADIOLOGÍA ESPECIALIZADA', this.left + 6, 16)
-    this.font(9.2, true, palette.navy)
-    pdf.text(this.title, this.left + 6, 22.8)
-    this.font(7.2, true, palette.navy)
-    pdf.text(this.category.toUpperCase(), 191, 15.5, { align: 'right' })
+    pdf.roundedRect(this.left, 8, 3.5, 23, 1.5, 1.5, 'F')
+
+    let textStartX = this.left + 7
+
+    // Logotipo institucional de González Flórez si está cargado
+    if (this.logoImg) {
+      try {
+        const logoH = 12.5
+        const ratio = this.logoImg.width / Math.max(1, this.logoImg.height)
+        const logoW = Math.min(48, logoH * ratio)
+        pdf.addImage(this.logoImg.dataUrl, this.logoImg.format, this.left + 6, 13.2, logoW, logoH)
+        textStartX = this.left + 6 + logoW + 4.5
+        // Línea divisoria vertical tras el logo
+        pdf.setDrawColor(...palette.line)
+        pdf.line(textStartX - 2.2, 11.5, textStartX - 2.2, 27.5)
+      } catch {
+        textStartX = this.left + 7
+      }
+    }
+
+    // Textos centrales del encabezado
+    this.font(9.5, true, palette.blue)
+    pdf.text('GONZÁLEZ FLÓREZ · RADIOLOGÍA ESPECIALIZADA', textStartX, 15.2)
+
+    this.font(8.3, true, palette.navy)
+    const titleLines = this.pdf.splitTextToSize(this.title, 196 - textStartX - 42)
+    pdf.text(titleLines[0] || this.title, textStartX, 20.6)
+
     this.font(7.2, false, palette.muted)
-    pdf.text(`INGENIERÍA BIOMÉDICA · REF: ${this.reference}`, 191, 22, { align: 'right' })
-    this.y = 35
+    pdf.text('Gestión Integral de Ingeniería Biomédica y Metrología Clínica · Metrum SAS', textStartX, 25.8)
+
+    // Insignia derecha con código y categoría
+    const badgeW = 42
+    const badgeX = this.left + this.width - badgeW - 3
+    pdf.setFillColor(...palette.pale)
+    pdf.setDrawColor(...palette.cyan)
+    pdf.roundedRect(badgeX, 10.8, badgeW, 17.4, 2, 2, 'FD')
+
+    this.font(6.6, true, palette.deepBlue)
+    pdf.text(this.category.toUpperCase(), badgeX + badgeW / 2, 15.6, { align: 'center' })
+    this.font(7.8, true, palette.navy)
+    pdf.text(this.reference, badgeX + badgeW / 2, 20.8, { align: 'center' })
+    this.font(6.3, false, palette.muted)
+    pdf.text(`Emisión: ${new Date().toLocaleDateString('es-CO')}`, badgeX + badgeW / 2, 25.4, { align: 'center' })
+
+    this.y = 35.5
   }
 
   private nextPage() {
@@ -66,15 +160,168 @@ export class BiomedicoPdf {
   }
 
   section(title: string) {
-    if (this.y + 18 > this.bottom) this.nextPage()
+    if (this.y + 15 > this.bottom) this.nextPage()
     this.sectionNumber++
+    this.pdf.setFillColor(...palette.softGray)
+    this.pdf.setDrawColor(...palette.line)
+    this.pdf.roundedRect(this.left, this.y, this.width, 7.2, 1.5, 1.5, 'FD')
+
     this.pdf.setFillColor(...palette.blue)
-    this.pdf.roundedRect(this.left, this.y, 6, 6, 1.5, 1.5, 'F')
-    this.font(8, true, [255, 255, 255])
-    this.pdf.text(String(this.sectionNumber).padStart(2, '0'), this.left + 3, this.y + 4.2, { align: 'center' })
-    this.font(10, true, palette.navy)
-    this.pdf.text(title, this.left + 9, this.y + 4.2)
-    this.y += 8.5
+    this.pdf.roundedRect(this.left + 1, this.y + 0.8, 6.2, 5.6, 1.2, 1.2, 'F')
+    this.font(7.5, true, [255, 255, 255])
+    this.pdf.text(String(this.sectionNumber).padStart(2, '0'), this.left + 4.1, this.y + 4.6, { align: 'center' })
+
+    this.font(9.2, true, palette.navy)
+    this.pdf.text(title.toUpperCase(), this.left + 9.5, this.y + 4.8)
+    this.y += 9.5
+  }
+
+  /**
+   * Bloque superior de Hoja de Vida idéntico a la vista web:
+   * Izquierda (tarjetas de especificaciones) + Centro (Foto del Equipo) + Derecha (Etiqueta QR con link)
+   */
+  heroEquipmentBlock(
+    equipo: DataRow,
+    photoImg: LoadedPdfImage | null,
+    qrImg: LoadedPdfImage | null,
+    publicQrUrl: string,
+  ) {
+    const blockH = 54
+    if (this.y + blockH > this.bottom) this.nextPage()
+
+    const pdf = this.pdf
+    pdf.setFillColor(...palette.softGray)
+    pdf.setDrawColor(...palette.line)
+    pdf.roundedRect(this.left, this.y, this.width, blockH, 2.5, 2.5, 'FD')
+
+    const qrBoxW = 36
+    const photoBoxW = 40
+    const gap = 3
+    const specsAreaW = this.width - qrBoxW - photoBoxW - gap * 4
+
+    const specsX = this.left + gap
+    const photoX = specsX + specsAreaW + gap
+    const qrX = photoX + photoBoxW + gap
+    const innerTop = this.y + 3
+    const innerH = blockH - 6
+
+    // 1. Cuadrícula 3x2 de datos principales del equipo
+    const specs: Array<[string, string]> = [
+      ['MARCA / MODELO', `${text(equipo, 'marca') || 'No registra'} · ${text(equipo, 'modelo') || 'No registra'}`],
+      ['NÚMERO DE SERIE', text(equipo, 'serie') || 'No registra'],
+      ['RIESGO / INVIMA', `Clase ${text(equipo, 'nivel_riesgo') || 'I'} · ${text(equipo, 'registro_invima') || 'No aplica'}`],
+      ['UBICACIÓN CLÍNICA', `${text(equipo, 'sede') || 'Principal'} · ${text(equipo, 'servicio') || 'General'}`],
+      ['FRECUENCIA MANT.', `${text(equipo, 'frecuencia_mantenimiento') || 'No aplica'} (${text(equipo, 'meses_mantenimiento') || '-'})`],
+      ['CALIBRACIÓN / PARÁM.', `${text(equipo, 'frecuencia_calibracion') || 'No aplica'} (${text(equipo, 'parametro_medir') || 'No aplica'})`],
+    ]
+
+    const cols = 3
+    const cellGap = 2.2
+    const cellW = (specsAreaW - cellGap * (cols - 1)) / cols
+    const cellH = (innerH - cellGap) / 2
+
+    specs.forEach(([label, val], idx) => {
+      const col = idx % cols
+      const row = Math.floor(idx / cols)
+      const cx = specsX + col * (cellW + cellGap)
+      const cy = innerTop + row * (cellH + cellGap)
+
+      pdf.setFillColor(255, 255, 255)
+      pdf.setDrawColor(...palette.line)
+      pdf.roundedRect(cx, cy, cellW, cellH, 1.8, 1.8, 'FD')
+
+      this.font(6.2, true, palette.muted)
+      pdf.text(label, cx + 2.2, cy + 4.5)
+
+      this.font(7.6, true, palette.navy)
+      const valLines = this.pdf.splitTextToSize(val, cellW - 4.4)
+      valLines.slice(0, 3).forEach((ln: string, lIdx: number) => {
+        pdf.text(ln, cx + 2.2, cy + 9.2 + lIdx * 3.6)
+      })
+    })
+
+    // 2. Recuadro Central: Fotografía del Equipo
+    pdf.setFillColor(255, 255, 255)
+    pdf.setDrawColor(...palette.line)
+    pdf.roundedRect(photoX, innerTop, photoBoxW, innerH, 2, 2, 'FD')
+
+    this.font(6.5, true, palette.navy)
+    pdf.text('FOTO DEL EQUIPO', photoX + photoBoxW / 2, innerTop + 4.5, { align: 'center' })
+
+    const imgAreaX = photoX + 2.5
+    const imgAreaY = innerTop + 6.2
+    const imgAreaW = photoBoxW - 5
+    const imgAreaH = innerH - 13.5
+
+    pdf.setFillColor(...palette.softGray)
+    pdf.setDrawColor(...palette.line)
+    pdf.roundedRect(imgAreaX, imgAreaY, imgAreaW, imgAreaH, 1.5, 1.5, 'FD')
+
+    if (photoImg) {
+      try {
+        const imgRatio = photoImg.width / Math.max(1, photoImg.height)
+        const boxRatio = imgAreaW / imgAreaH
+        let drawW = imgAreaW - 2
+        let drawH = imgAreaH - 2
+        if (imgRatio > boxRatio) {
+          drawH = drawW / imgRatio
+        } else {
+          drawW = drawH * imgRatio
+        }
+        const drawX = imgAreaX + (imgAreaW - drawW) / 2
+        const drawY = imgAreaY + (imgAreaH - drawH) / 2
+        pdf.addImage(photoImg.dataUrl, photoImg.format, drawX, drawY, drawW, drawH)
+      } catch {
+        this.font(6.5, false, palette.muted)
+        pdf.text('Sin vista previa', photoX + photoBoxW / 2, imgAreaY + imgAreaH / 2, { align: 'center' })
+      }
+    } else {
+      this.font(6.5, false, palette.muted)
+      pdf.text('Sin fotografía', photoX + photoBoxW / 2, imgAreaY + imgAreaH / 2 - 1, { align: 'center' })
+      pdf.text('registrada', photoX + photoBoxW / 2, imgAreaY + imgAreaH / 2 + 2.5, { align: 'center' })
+    }
+
+    const isRed = text(equipo, 'status_inventario') === 'Red'
+    this.font(6.3, true, isRed ? palette.red : palette.green)
+    const estadoText = `${text(equipo, 'estado') || 'Activo'} · ${text(equipo, 'estado_funcionamiento') || 'Normal'}`
+    const estLines = this.pdf.splitTextToSize(estadoText, photoBoxW - 4)
+    pdf.text(estLines[0] || 'Activo', photoX + photoBoxW / 2, innerTop + innerH - 2.6, { align: 'center' })
+
+    // 3. Recuadro Derecho: Etiqueta QR Oficial + Enlace clicable
+    pdf.setFillColor(...palette.pale)
+    pdf.setDrawColor(...palette.cyan)
+    pdf.roundedRect(qrX, innerTop, qrBoxW, innerH, 2, 2, 'FD')
+
+    this.font(6.5, true, palette.deepBlue)
+    pdf.text('ETIQUETA QR', qrX + qrBoxW / 2, innerTop + 4.5, { align: 'center' })
+
+    const qrSize = 27
+    const qrDrawX = qrX + (qrBoxW - qrSize) / 2
+    const qrDrawY = innerTop + 6.4
+
+    pdf.setFillColor(255, 255, 255)
+    pdf.setDrawColor(...palette.line)
+    pdf.roundedRect(qrDrawX - 1.2, qrDrawY - 1.2, qrSize + 2.4, qrSize + 2.4, 1.5, 1.5, 'FD')
+
+    if (qrImg) {
+      try {
+        pdf.addImage(qrImg.dataUrl, qrImg.format, qrDrawX, qrDrawY, qrSize, qrSize)
+      } catch {
+        // fallback text if QR fails
+      }
+    }
+
+    const eqCode = text(equipo, 'codigo_interno') || 'SIN-CODIGO'
+    this.font(6.3, true, palette.navy)
+    pdf.text(eqCode, qrX + qrBoxW / 2, innerTop + innerH - 6.8, { align: 'center' })
+
+    if (publicQrUrl) {
+      this.font(6.2, true, palette.deepBlue)
+      pdf.text('Abrir vista QR web ↗', qrX + qrBoxW / 2, innerTop + innerH - 2.6, { align: 'center' })
+      pdf.link(qrX + 2, innerTop + 5, qrBoxW - 4, innerH - 6, { url: publicQrUrl })
+    }
+
+    this.y += blockH + 4
   }
 
   keyValues(pairs: Array<[string, string]>) {
@@ -84,48 +331,160 @@ export class BiomedicoPdf {
       const rightPair = pairs[i + 1]
       const leftLines = this.lines(leftPair[1], colWidth - 6)
       const rightLines = rightPair ? this.lines(rightPair[1], colWidth - 6) : ['']
-      const boxHeight = Math.max(leftLines.length, rightLines.length) * 4 + 8
+      const boxHeight = Math.max(leftLines.length, rightLines.length) * 3.8 + 7.5
       if (this.y + boxHeight > this.bottom) this.nextPage()
 
       this.pdf.setFillColor(...palette.pale)
-      this.pdf.roundedRect(this.left, this.y, colWidth, boxHeight, 1.5, 1.5, 'F')
-      this.font(7, true, palette.muted)
-      this.pdf.text(leftPair[0].toUpperCase(), this.left + 3, this.y + 4.2)
-      this.font(8.8, false, palette.ink)
+      this.pdf.setDrawColor(...palette.line)
+      this.pdf.roundedRect(this.left, this.y, colWidth, boxHeight, 1.5, 1.5, 'FD')
+      this.font(6.8, true, palette.muted)
+      this.pdf.text(leftPair[0].toUpperCase(), this.left + 3, this.y + 4)
+      this.font(8.4, false, palette.ink)
       leftLines.forEach((line, idx) => {
-        this.pdf.text(line, this.left + 3, this.y + 8.5 + idx * 4)
+        this.pdf.text(line, this.left + 3, this.y + 8 + idx * 3.8)
       })
 
       if (rightPair) {
         const rx = this.left + colWidth + 4
         this.pdf.setFillColor(...palette.pale)
-        this.pdf.roundedRect(rx, this.y, colWidth, boxHeight, 1.5, 1.5, 'F')
-        this.font(7, true, palette.muted)
-        this.pdf.text(rightPair[0].toUpperCase(), rx + 3, this.y + 4.2)
-        this.font(8.8, false, palette.ink)
+        this.pdf.setDrawColor(...palette.line)
+        this.pdf.roundedRect(rx, this.y, colWidth, boxHeight, 1.5, 1.5, 'FD')
+        this.font(6.8, true, palette.muted)
+        this.pdf.text(rightPair[0].toUpperCase(), rx + 3, this.y + 4)
+        this.font(8.4, false, palette.ink)
         rightLines.forEach((line, idx) => {
-          this.pdf.text(line, rx + 3, this.y + 8.5 + idx * 4)
+          this.pdf.text(line, rx + 3, this.y + 8 + idx * 3.8)
         })
       }
-      this.y += boxHeight + 2.5
+      this.y += boxHeight + 2.2
     }
-    this.y += 2
+    this.y += 1.5
   }
 
+  /**
+   * Párrafo inteligente que soporta textos largos (como las Generalidades generadas con IA)
+   * dividiéndose limpiamente entre páginas sin desbordar ni cortar texto.
+   */
   paragraph(label: string, body: string) {
-    const lines = this.lines(body || 'No registra', this.width - 8)
-    const height = lines.length * 4.1 + 10
-    if (this.y + height > this.bottom) this.nextPage()
-    this.pdf.setDrawColor(...palette.line)
-    this.pdf.setFillColor(255, 255, 255)
-    this.pdf.roundedRect(this.left, this.y, this.width, height, 2, 2, 'FD')
+    const allLines = this.lines(body || 'No registra', this.width - 8)
+    const lineH = 4.0
+
+    let cursor = 0
+    let isContinuation = false
+
+    while (cursor < allLines.length) {
+      const minRequired = 18
+      if (this.y + minRequired > this.bottom) {
+        this.nextPage()
+      }
+
+      const availableH = this.bottom - this.y - 11
+      const maxLinesHere = Math.max(2, Math.floor(availableH / lineH))
+      const chunk = allLines.slice(cursor, cursor + maxLinesHere)
+      const boxH = chunk.length * lineH + 9.5
+
+      this.pdf.setDrawColor(...palette.line)
+      this.pdf.setFillColor(255, 255, 255)
+      this.pdf.roundedRect(this.left, this.y, this.width, boxH, 2, 2, 'FD')
+
+      this.font(7.3, true, palette.navy)
+      const titleText = isContinuation ? `${label.toUpperCase()} (CONTINUACIÓN)` : label.toUpperCase()
+      this.pdf.text(titleText, this.left + 4, this.y + 4.8)
+
+      this.font(8.2, false, palette.ink)
+      chunk.forEach((l, idx) => {
+        const isSectionHeader = /^[1-6]\.\s+[A-ZÁÉÍÓÚÑ\s]+$/.test(l.trim())
+        if (isSectionHeader) {
+          this.font(8.3, true, palette.deepBlue)
+          this.pdf.text(l, this.left + 4, this.y + 9.2 + idx * lineH)
+          this.font(8.2, false, palette.ink)
+        } else {
+          this.pdf.text(l, this.left + 4, this.y + 9.2 + idx * lineH)
+        }
+      })
+
+      this.y += boxH + 3
+      cursor += chunk.length
+      isContinuation = true
+    }
+  }
+
+  /**
+   * Tabla interactiva para los Anexos y Soportes PDF del Equipo con botón clicable que abre el PDF real
+   */
+  attachmentsTable(anexos: DataRow[]) {
+    if (!anexos.length) {
+      this.paragraph('Anexos y Soportes Documentales del Equipo', 'Sin anexos PDF cargados para este equipo.')
+      return
+    }
+
+    const widths = [this.width * 0.44, this.width * 0.24, this.width * 0.32]
+    const headers = ['Tipo / Título del Soporte Documental', 'Fecha de Carga', 'Consulta Interactiva del Soporte']
+    const headerHeight = 7
+
+    if (this.y + headerHeight + 12 > this.bottom) this.nextPage()
+
+    this.pdf.setFillColor(229, 235, 245)
+    this.pdf.rect(this.left, this.y, this.width, headerHeight, 'F')
     this.font(7.5, true, palette.navy)
-    this.pdf.text(label.toUpperCase(), this.left + 4, this.y + 5)
-    this.font(8.5, false, palette.ink)
-    lines.forEach((l, idx) => {
-      this.pdf.text(l, this.left + 4, this.y + 9.5 + idx * 4.1)
+    let hx = this.left
+    headers.forEach((h, i) => {
+      this.pdf.text(h, hx + 3, this.y + 4.8)
+      hx += widths[i]
     })
-    this.y += height + 3.5
+    this.y += headerHeight
+
+    anexos.forEach((a, idx) => {
+      const rowH = 8.5
+      if (this.y + rowH > this.bottom) {
+        this.nextPage()
+        this.pdf.setFillColor(229, 235, 245)
+        this.pdf.rect(this.left, this.y, this.width, headerHeight, 'F')
+        this.font(7.5, true, palette.navy)
+        let rHx = this.left
+        headers.forEach((h, i) => {
+          this.pdf.text(h, rHx + 3, this.y + 4.8)
+          rHx += widths[i]
+        })
+        this.y += headerHeight
+      }
+
+      const tipo = text(a, 'tipo_anexo') || 'Soporte PDF'
+      const fecha = dateLabel(text(a, 'creado_en').slice(0, 10))
+      const url = text(a, 'soporte_url')
+
+      this.pdf.setFillColor(...(idx % 2 === 0 ? palette.pale : ([255, 255, 255] as Color)))
+      this.pdf.setDrawColor(...palette.line)
+      this.pdf.rect(this.left, this.y, this.width, rowH, 'FD')
+
+      this.font(8.2, true, palette.navy)
+      const tipoLines = this.pdf.splitTextToSize(tipo, widths[0] - 6)
+      this.pdf.text(tipoLines[0] || tipo, this.left + 3, this.y + 5.5)
+
+      this.font(8, false, palette.muted)
+      this.pdf.text(fecha, this.left + widths[0] + 3, this.y + 5.5)
+
+      const btnX = this.left + widths[0] + widths[1] + 3
+      const btnY = this.y + 1.4
+      const btnW = widths[2] - 6
+      const btnH = rowH - 2.8
+
+      if (url) {
+        this.pdf.setFillColor(255, 255, 255)
+        this.pdf.setDrawColor(...palette.deepBlue)
+        this.pdf.roundedRect(btnX, btnY, btnW, btnH, 1.5, 1.5, 'FD')
+        this.font(7.4, true, palette.deepBlue)
+        this.pdf.text('Abrir soporte PDF ↗', btnX + btnW / 2, btnY + 4, { align: 'center' })
+        this.pdf.link(btnX, btnY, btnW, btnH, { url })
+      } else {
+        this.font(7.5, false, palette.muted)
+        this.pdf.text('Sin enlace disponible', btnX + 2, this.y + 5.5)
+      }
+
+      this.y += rowH
+    })
+
+    this.y += 4
   }
 
   table(headers: string[], rows: string[][], proportions: number[]) {
@@ -236,56 +595,84 @@ export class BiomedicoPdf {
   }
 }
 
-export function generarHojaVidaPdf(
+export async function generarHojaVidaPdf(
   equipo: DataRow,
   reportes: DataRow[],
   calibraciones: DataRow[],
   anexos: DataRow[],
 ) {
   const codigo = text(equipo, 'codigo_interno') || text(equipo, 'codigo_inventario') || 'HV-EQUIPO'
+  const nombreEquipo = text(equipo, 'nombre') || 'EQUIPO BIOMÉDICO'
+  const fotoUrl = text(equipo, 'imagen_url')
+  const qrUrl = qrImageUrl(codigo, 320)
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app-biomedico-1.vercel.app'
+  const publicQrUrl = `${origin}/equipo-qr?codigo=${encodeURIComponent(codigo)}`
+
+  const [logoImg, photoImg, qrImg] = await Promise.all([
+    fetchImageForPdf('/gfr-logo-horizontal.png'),
+    fotoUrl ? fetchImageForPdf(fotoUrl) : Promise.resolve(null),
+    fetchImageForPdf(qrUrl),
+  ])
+
   const doc = new BiomedicoPdf(
-    `HOJA DE VIDA DE EQUIPO BIOMÉDICO · ${text(equipo, 'nombre')}`,
+    `HOJA DE VIDA TECNOLÓGICA · ${nombreEquipo}`,
     'Hoja de Vida Tecnológica',
     codigo,
+    logoImg,
   )
 
-  doc.section('Identificación y Ubicación del Equipo')
+  // SECCIÓN 01: Bloque visual superior (Especificaciones + Fotografía del Equipo + Etiqueta QR) + Datos completos de Identificación
+  doc.section('Identificación, Fotografía, Etiqueta QR y Ubicación del Activo')
+  doc.heroEquipmentBlock(equipo, photoImg, qrImg, publicQrUrl)
+
   doc.keyValues([
-    ['Código Interno / QR', codigo],
-    ['Código de Inventario', text(equipo, 'codigo_inventario')],
-    ['Nombre del Equipo', text(equipo, 'nombre')],
-    ['Marca / Fabricante', text(equipo, 'marca')],
-    ['Modelo', text(equipo, 'modelo')],
-    ['Número de Serie', text(equipo, 'serie')],
-    ['Sede', text(equipo, 'sede')],
-    ['Servicio / Área', `${text(equipo, 'servicio')}${text(equipo, 'localizacion') ? ` · ${text(equipo, 'localizacion')}` : ''}`],
-    ['Clasificación de Riesgo', `Clase ${text(equipo, 'nivel_riesgo') || 'I'}`],
-    ['Registro Sanitario INVIMA', text(equipo, 'registro_invima')],
-    ['Tipo de Adquisición', text(equipo, 'tipo_adquisicion')],
-    ['Fecha de Instalación / Vida Útil', `${dateLabel(text(equipo, 'fecha_instalacion'))} · ${text(equipo, 'vida_util') || '5'} años`],
+    ['Nombre del Equipo Biomédico', nombreEquipo],
+    ['Código Único / Etiqueta QR', codigo],
+    ['N.º de Inventario / Placa', text(equipo, 'codigo_inventario') || 'No registra'],
+    ['Marca / Modelo / Serie', `${text(equipo, 'marca') || 'No registra'} · ${text(equipo, 'modelo') || 'No registra'} · S/N: ${text(equipo, 'serie') || 'No registra'}`],
+    ['Nivel de Riesgo / Registro INVIMA', `Clase ${text(equipo, 'nivel_riesgo') || 'I'} · ${text(equipo, 'registro_invima') || 'No aplica'}`],
+    ['Sede / Servicio / Localización', `${text(equipo, 'sede') || 'Principal'} · ${text(equipo, 'servicio') || 'General'}${text(equipo, 'localizacion') ? ` (${text(equipo, 'localizacion')})` : ''}`],
+    ['Tipo de Adquisición', text(equipo, 'tipo_adquisicion') || 'No especificado'],
+    ['Fecha de Instalación / Vida Útil', `${dateLabel(text(equipo, 'fecha_instalacion'))} · Vida útil: ${text(equipo, 'vida_util') ? `${text(equipo, 'vida_util')} años` : 'No especificada'}`],
   ])
 
-  doc.section('Programación Técnica y Metrológica')
+  // SECCIÓN 02: Cronograma inteligente de Mantenimiento y Calibración
+  doc.section('Programación de Mantenimiento Preventivo y Metrología')
+  const aplicaCal = text(equipo, 'frecuencia_calibracion') === 'Anual'
   doc.keyValues([
-    ['Estado del Activo', `${text(equipo, 'estado')} (${text(equipo, 'estado_funcionamiento')})`],
-    ['Semáforo de Cronograma', text(equipo, 'status_inventario') === 'Red' ? 'Vencido / Pendiente (Rojo)' : 'Al día (Verde)'],
-    ['Frecuencia Mantenimiento', text(equipo, 'frecuencia_mantenimiento')],
-    ['Meses Mantenimiento', text(equipo, 'meses_mantenimiento')],
-    ['Último Mantenimiento', dateLabel(text(equipo, 'ultimo_mantenimiento'))],
-    ['Próximo Mantenimiento', dateLabel(text(equipo, 'proximo_mantenimiento'))],
-    ['Frecuencia Calibración', text(equipo, 'frecuencia_calibracion')],
-    ['Parámetro Metrológico', text(equipo, 'parametro_medir')],
+    ['Estado del Activo / Funcionamiento', `${text(equipo, 'estado') || 'Activo'} · ${text(equipo, 'estado_funcionamiento') || 'Normal funcionamiento'}`],
+    ['Semáforo de Cumplimiento', text(equipo, 'status_inventario') === 'Red' ? 'Pendiente / Vencido (Rojo)' : 'Al día (Verde)'],
+    ['Frecuencia de Mantenimiento', text(equipo, 'frecuencia_mantenimiento') || 'No aplica'],
+    ['Cronograma Anual de Mantenimiento', text(equipo, 'meses_mantenimiento') || 'No aplica'],
+    ['Último Mantenimiento Ejecutado', dateLabel(text(equipo, 'ultimo_mantenimiento'))],
+    ['Próximo Mantenimiento Programado', dateLabel(text(equipo, 'proximo_mantenimiento'))],
+    ['Frecuencia de Calibración', text(equipo, 'frecuencia_calibracion') || 'No aplica'],
+    [
+      'Mes de Calibración / Parámetro Metrológico',
+      aplicaCal
+        ? `${text(equipo, 'meses_calibracion') || 'Anual'} · ${text(equipo, 'parametro_medir') || 'Según variable'}`
+        : 'No aplica',
+    ],
   ])
 
-  doc.section('Generalidades, Accesorios y Protocolo de Uso')
+  // SECCIÓN 03: Generalidades, Accesorios y Protocolo Preventivo
+  doc.section('Generalidades, Accesorios, Cuidados y Rutina Preventiva')
   if (text(equipo, 'accesorios')) {
-    doc.paragraph('Accesorios y Componentes', text(equipo, 'accesorios'))
+    doc.paragraph('Accesorios y Componentes del Equipo', text(equipo, 'accesorios'))
   }
-  doc.paragraph('Generalidades y Recomendaciones Técnicas', text(equipo, 'generalidades'))
+  doc.paragraph(
+    'Generalidades Técnicas (Función, Cuidados, Limpieza y Rutina Preventiva)',
+    text(equipo, 'generalidades') || 'Sin generalidades registradas.',
+  )
 
-  doc.section('Historial de Reportes de Mantenimiento')
+  // SECCIÓN 04: Soportes y Documentos Anexos del Equipo (con enlaces interactivos clicables)
+  doc.section(`Anexos y Soportes Documentales del Equipo (${anexos.length})`)
+  doc.attachmentsTable(anexos)
+
+  // SECCIÓN 05: Historial de Reportes de Servicio de Mantenimiento
+  doc.section(`Historial de Reportes de Servicio de Mantenimiento (${reportes.length})`)
   doc.table(
-    ['N.º Reporte', 'Fecha', 'Tipo', 'Estado Final', 'Próximo Mant.', 'Ejecutado Por'],
+    ['N.º Reporte', 'Fecha', 'Tipo', 'Estado Final', 'Próximo Mant.', 'Responsable Técnico'],
     reportes.map(r => [
       text(r, 'numero_reporte'),
       dateLabel(text(r, 'fecha_ejecucion')),
@@ -297,9 +684,10 @@ export function generarHojaVidaPdf(
     [0.16, 0.14, 0.16, 0.22, 0.14, 0.18],
   )
 
-  doc.section('Historial de Certificados de Calibración')
+  // SECCIÓN 06: Historial de Certificados de Calibración
+  doc.section(`Historial de Certificados de Calibración (${calibraciones.length})`)
   doc.table(
-    ['Certificado', 'Fecha', 'Variable', 'Temp / HR', 'Estado', 'Próxima Cal.'],
+    ['Certificado', 'Fecha', 'Variable Metrológica', 'Temp / HR', 'Conformidad', 'Próxima Cal.'],
     calibraciones.map(c => [
       text(c, 'numero_certificado'),
       dateLabel(text(c, 'fecha')),
@@ -308,31 +696,20 @@ export function generarHojaVidaPdf(
       text(c, 'status'),
       dateLabel(text(c, 'proxima_calibracion')),
     ]),
-    [0.18, 0.15, 0.25, 0.15, 0.12, 0.15],
+    [0.18, 0.14, 0.26, 0.15, 0.13, 0.14],
   )
-
-  if (anexos.length) {
-    doc.section('Soportes y Documentos Anexos del Equipo')
-    doc.table(
-      ['Tipo de Soporte', 'Enlace / Archivo', 'Registrado por'],
-      anexos.map(a => [
-        text(a, 'tipo_anexo'),
-        text(a, 'soporte_url').slice(0, 65),
-        text(a, 'usuario_correo') || 'Ingeniería Biomédica',
-      ]),
-      [0.30, 0.45, 0.25],
-    )
-  }
 
   doc.save(`HV-${codigo}.pdf`)
 }
 
-export function generarReporteMantenimientoPdf(reporte: DataRow) {
+export async function generarReporteMantenimientoPdf(reporte: DataRow) {
   const num = text(reporte, 'numero_reporte') || 'REP-001'
+  const logoImg = await fetchImageForPdf('/gfr-logo-horizontal.png')
   const doc = new BiomedicoPdf(
     `REPORTE DE SERVICIO DE MANTENIMIENTO · ${num}`,
     `Mantenimiento ${text(reporte, 'tipo_mantenimiento')}`,
     num,
+    logoImg,
   )
 
   doc.section('Datos del Equipo Biomédico Intervenido')
@@ -380,12 +757,14 @@ export function generarReporteMantenimientoPdf(reporte: DataRow) {
   doc.save(`Reporte-${num}.pdf`)
 }
 
-export function generarCertificadoCalibracionPdf(calibracion: DataRow) {
+export async function generarCertificadoCalibracionPdf(calibracion: DataRow) {
   const cert = text(calibracion, 'numero_certificado') || 'CERT-001'
+  const logoImg = await fetchImageForPdf('/gfr-logo-horizontal.png')
   const doc = new BiomedicoPdf(
     `CERTIFICADO DE CALIBRACIÓN Y VERIFICACIÓN METROLÓGICA · ${cert}`,
     `Estado: ${text(calibracion, 'status')}`,
     cert,
+    logoImg,
   )
 
   doc.section('Identificación del Equipo Bajo Prueba (EBP)')
