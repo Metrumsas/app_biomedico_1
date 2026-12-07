@@ -35,13 +35,63 @@ export const TIPOS_ADQUISICION = ['Compra', 'Comodato', 'De terceros', 'Alquiler
 
 export const TIPOS_MANTENIMIENTO = ['Preventivo', 'Correctivo', 'Instalacion', 'Diagnostico', 'Baja'] as const
 
+export const MESES_ANIO = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+] as const
+
+export function calcularMesesCronograma(frecuencia: string, mesInicial: string): string {
+  const f = frecuencia.trim().toLowerCase()
+  if (!f || f === 'no aplica') return 'No aplica'
+  const startIdx = MESES_ANIO.findIndex(m => m.toLowerCase() === mesInicial.trim().toLowerCase())
+  if (startIdx < 0) return ''
+
+  let step = 12
+  let count = 1
+  if (f.includes('trimestral')) {
+    step = 3
+    count = 4
+  } else if (f.includes('cuatrimestral')) {
+    step = 4
+    count = 3
+  } else if (f.includes('semestral')) {
+    step = 6
+    count = 2
+  } else if (f.includes('anual')) {
+    step = 12
+    count = 1
+  }
+
+  const indices: number[] = []
+  for (let i = 0; i < count; i++) {
+    indices.push((startIdx + i * step) % 12)
+  }
+  return indices.map(idx => MESES_ANIO[idx]).join(', ')
+}
+
+export function extraerPrimerMes(cronograma: string): string {
+  if (!cronograma || cronograma.toLowerCase() === 'no aplica') return ''
+  const first = cronograma.split(',')[0]?.trim() || ''
+  const match = MESES_ANIO.find(m => m.toLowerCase() === first.toLowerCase())
+  return match || ''
+}
+
 export const PARAMETROS_MEDICION = [
-  'No aplica',
   'mmHg',
   'RPM - %SPO2',
   'Kg',
-  '?C',
-  '?C - % HR',
+  '°C',
+  '°C - % HR',
   'BPM',
   'RPM',
   'NIBP',

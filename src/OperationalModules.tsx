@@ -1810,10 +1810,8 @@ export function StaffUsersModule({
 }) {
   const [selectedOperativo, setSelectedOperativo] = useState<DataRow | null>(null)
   const [uploadModalOpen, setUploadModalOpen] = useState(false)
-  const [modoTitulo, setModoTitulo] = useState<'lista' | 'nuevo'>('lista')
-  const [tituloSeleccionado, setTituloSeleccionado] = useState<string>('Hoja de Vida')
-  const [nuevoTitulo, setNuevoTitulo] = useState('')
-  const [fechaEmision, setFechaEmision] = useState(() => new Date().toISOString().slice(0, 10))
+  const [tituloSoporte, setTituloSoporte] = useState<string>('')
+  const [fechaEmision, setFechaEmision] = useState('')
   const [fechaVencimiento, setFechaVencimiento] = useState('')
   const [archivoPdf, setArchivoPdf] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
@@ -1862,10 +1860,9 @@ export function StaffUsersModule({
     setUploadError('')
     setUploadMsg('')
 
-    const tituloFinal =
-      modoTitulo === 'nuevo' ? nuevoTitulo.trim() : tituloSeleccionado.trim()
+    const tituloFinal = tituloSoporte.trim().replace(/\s+/g, ' ')
     if (!tituloFinal) {
-      setUploadError('Selecciona o escribe el título del soporte documental.')
+      setUploadError('Escribe o selecciona el título del soporte documental.')
       return
     }
     if (!archivoPdf) {
@@ -1891,9 +1888,8 @@ export function StaffUsersModule({
         fecha_vencimiento: fechaVencimiento || null,
       })
       setArchivoPdf(null)
-      setNuevoTitulo('')
-      setModoTitulo('lista')
-      setTituloSeleccionado(tituloFinal)
+      setTituloSoporte('')
+      setFechaEmision('')
       setFechaVencimiento('')
       setUploadModalOpen(false)
       setUploadMsg(`Soporte "${tituloFinal}" cargado correctamente en la Ficha Técnica.`)
@@ -2469,65 +2465,33 @@ export function StaffUsersModule({
                   border: '1px solid #13D3F788',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-                  <div>
-                    <h3 style={{ margin: 0, fontSize: 14.5, color: '#0A2540', fontWeight: 800 }}>
-                      Cargar Nuevo Soporte Documental (PDF)
-                    </h3>
-                    <p style={{ margin: '2px 0 0', fontSize: 12, color: '#003333' }}>
-                      Contrato, Hoja de Vida, Registro INVIMA, Certificados Metrológicos, Capacitaciones o Diplomas.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="button button-secondary"
-                    style={{ minHeight: 30, padding: '3px 12px', fontSize: 11.5 }}
-                    onClick={() =>
-                      setModoTitulo(m => (m === 'lista' ? 'nuevo' : 'lista'))
-                    }
-                  >
-                    <Plus size={13} />{' '}
-                    {modoTitulo === 'lista'
-                      ? 'Agregar nuevo título a la lista'
-                      : 'Seleccionar de la lista existente'}
-                  </button>
+                <div style={{ marginBottom: 12 }}>
+                  <h3 style={{ margin: 0, fontSize: 14.5, color: '#0A2540', fontWeight: 800 }}>
+                    Cargar Nuevo Soporte Documental (PDF)
+                  </h3>
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: '#003333' }}>
+                    Escribe o selecciona por coincidencia el título del soporte (Contrato, Hoja de Vida, Registro INVIMA, Certificados, etc.).
+                  </p>
                 </div>
 
                 {uploadError && <div className="portal-error">{uploadError}</div>}
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr 1.2fr', gap: 12, alignItems: 'end' }}>
-                  {modoTitulo === 'lista' ? (
-                    <label className="form-field" style={{ margin: 0 }}>
-                      <span>Título del Soporte *</span>
-                      <select
-                        value={tituloSeleccionado}
-                        onChange={e => {
-                          if (e.target.value === '__NUEVO__') {
-                            setModoTitulo('nuevo')
-                          } else {
-                            setTituloSeleccionado(e.target.value)
-                          }
-                        }}
-                      >
-                        {titulosDinamicos.map(t => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                        <option value="__NUEVO__">+ Escribir un nuevo título...</option>
-                      </select>
-                    </label>
-                  ) : (
-                    <label className="form-field" style={{ margin: 0 }}>
-                      <span>Nuevo Título (Se guardará en la lista) *</span>
-                      <input
-                        value={nuevoTitulo}
-                        onChange={e => setNuevoTitulo(e.target.value)}
-                        placeholder="Ej. Curso Protección Radiológica..."
-                        required
-                      />
-                    </label>
-                  )}
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Título del Soporte *</span>
+                    <input
+                      list="titulos-soporte-personal-list"
+                      value={tituloSoporte}
+                      onChange={e => setTituloSoporte(e.target.value)}
+                      placeholder="Escribe o selecciona el título..."
+                      required
+                    />
+                    <datalist id="titulos-soporte-personal-list">
+                      {titulosDinamicos.map(t => (
+                        <option key={t} value={t} />
+                      ))}
+                    </datalist>
+                  </label>
 
                   <label className="form-field" style={{ margin: 0 }}>
                     <span>Fecha de Emisión *</span>

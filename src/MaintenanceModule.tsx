@@ -16,6 +16,8 @@ import {
   dateLabel,
   deleteRecord,
   extractSedesList,
+  extractServiciosList,
+  normalizeGroupText,
   saveRecord,
   text,
 } from './lib/dashboard-data'
@@ -55,20 +57,19 @@ export default function MaintenanceModule({
   const [marca, setMarca] = useState('')
   const [modelo, setModelo] = useState('')
   const [serie, setSerie] = useState('')
-  const [sede, setSede] = useState('Principal')
-  const [servicio, setServicio] = useState('CONSULTORIO 1')
+  const [sede, setSede] = useState('')
+  const [servicio, setServicio] = useState('')
   const [localizacion, setLocalizacion] = useState('')
-  const [frecuencia, setFrecuencia] = useState('Cuatrimestral')
-  const [cronogramaMeses, setCronogramaMeses] = useState('Enero, Mayo, Septiembre')
-  const [fechaEjecucion, setFechaEjecucion] = useState(() => new Date().toISOString().slice(0, 10))
-  const [proximoMantenimiento, setProximoMantenimiento] = useState(() =>
-    calcularProximoMantenimiento(new Date().toISOString().slice(0, 10), 'Cuatrimestral'),
-  )
+  const [frecuencia, setFrecuencia] = useState('')
+  const [cronogramaMeses, setCronogramaMeses] = useState('')
+  const [fechaEjecucion, setFechaEjecucion] = useState('')
+  const [proximoMantenimiento, setProximoMantenimiento] = useState('')
   const [rutina, setRutina] = useState('')
   const [firmaEjecuta, setFirmaEjecuta] = useState(user.firma_data_url || '')
   const [firmaRecibe, setFirmaRecibe] = useState('')
 
   const sedesList = extractSedesList(data)
+  const serviciosList = extractServiciosList(data, sede)
 
   const protocolos = data.protocolosPreventivos.rows
 
@@ -81,13 +82,15 @@ export default function MaintenanceModule({
     setMarca(text(eq, 'marca'))
     setModelo(text(eq, 'modelo'))
     setSerie(text(eq, 'serie'))
-    setSede(text(eq, 'sede') || 'Principal')
-    setServicio(text(eq, 'servicio') || 'CONSULTORIO 1')
+    setSede(text(eq, 'sede'))
+    setServicio(text(eq, 'servicio'))
     setLocalizacion(text(eq, 'localizacion'))
-    const freq = text(eq, 'frecuencia_mantenimiento') || 'Cuatrimestral'
+    const freq = text(eq, 'frecuencia_mantenimiento')
     setFrecuencia(freq)
-    setCronogramaMeses(text(eq, 'meses_mantenimiento') || 'Enero, Mayo, Septiembre')
-    setProximoMantenimiento(calcularProximoMantenimiento(fechaEjecucion, freq))
+    setCronogramaMeses(text(eq, 'meses_mantenimiento'))
+    if (fechaEjecucion && freq) {
+      setProximoMantenimiento(calcularProximoMantenimiento(fechaEjecucion, freq))
+    }
 
     // Buscar protocolo coincidente por nombre de equipo
     const matchProt = protocolos.find(
@@ -501,7 +504,8 @@ export default function MaintenanceModule({
                 </label>
                 <label className="form-field">
                   <span>Tipo de Mantenimiento *</span>
-                  <select name="tipo_mantenimiento" defaultValue="Preventivo">
+                  <select name="tipo_mantenimiento" defaultValue="" required>
+                    <option value="">-- Seleccionar --</option>
                     {TIPOS_MANTENIMIENTO.map(t => (
                       <option key={t} value={t}>
                         {t}
@@ -539,7 +543,7 @@ export default function MaintenanceModule({
                     list="sedes-mant-list"
                     value={sede}
                     onChange={e => setSede(e.target.value)}
-                    placeholder="Sede del equipo"
+                    placeholder="Escribe o selecciona la sede..."
                     required
                   />
                   <datalist id="sedes-mant-list">
@@ -550,7 +554,18 @@ export default function MaintenanceModule({
                 </label>
                 <label className="form-field">
                   <span>Servicio *</span>
-                  <input value={servicio} onChange={e => setServicio(e.target.value)} required />
+                  <input
+                    list="servicios-mant-list"
+                    value={servicio}
+                    onChange={e => setServicio(normalizeGroupText(e.target.value))}
+                    placeholder="Escribe o selecciona el servicio..."
+                    required
+                  />
+                  <datalist id="servicios-mant-list">
+                    {serviciosList.map(srv => (
+                      <option key={srv} value={srv} />
+                    ))}
+                  </datalist>
                 </label>
                 <label className="form-field">
                   <span>Localización</span>
@@ -559,8 +574,12 @@ export default function MaintenanceModule({
               </div>
 
               <label className="form-field" style={{ marginTop: 10 }}>
-                <span>Diagnóstico de Fallas o Causas que la Originan</span>
-                <input name="diagnostico_fallas" defaultValue="No Registra" />
+                <span>Diagnóstico de Fallas o Causas que la Originan *</span>
+                <input
+                  name="diagnostico_fallas"
+                  placeholder="Describe el diagnóstico o escribe No Registra"
+                  required
+                />
               </label>
 
               <div style={{ marginTop: 10 }}>
@@ -595,7 +614,8 @@ export default function MaintenanceModule({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginTop: 10 }}>
                 <label className="form-field">
                   <span>Estado Final del Equipo *</span>
-                  <select name="estado_final_equipo" defaultValue="Normal funcionamiento">
+                  <select name="estado_final_equipo" defaultValue="" required>
+                    <option value="">-- Seleccionar --</option>
                     {ESTADOS_FUNCIONAMIENTO.map(ef => (
                       <option key={ef} value={ef}>
                         {ef}
@@ -604,14 +624,16 @@ export default function MaintenanceModule({
                   </select>
                 </label>
                 <label className="form-field">
-                  <span>Frecuencia Mantenimiento</span>
+                  <span>Frecuencia Mantenimiento *</span>
                   <select
                     value={frecuencia}
                     onChange={e => {
                       setFrecuencia(e.target.value)
                       setProximoMantenimiento(calcularProximoMantenimiento(fechaEjecucion, e.target.value))
                     }}
+                    required
                   >
+                    <option value="">-- Seleccionar --</option>
                     {FRECUENCIAS_MANTENIMIENTO.map(f => (
                       <option key={f} value={f}>
                         {f}

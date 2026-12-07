@@ -17,10 +17,12 @@ import {
   X,
 } from 'lucide-react'
 import {
-  CRONOGRAMAS_SUGERIDOS,
+  calcularMesesCronograma,
   ESTADOS_EQUIPO,
   ESTADOS_FUNCIONAMIENTO,
+  extraerPrimerMes,
   FRECUENCIAS_MANTENIMIENTO,
+  MESES_ANIO,
   NIVELES_RIESGO,
   NOMBRES_EQUIPOS_CATALOGO,
   PARAMETROS_MEDICION,
@@ -30,6 +32,8 @@ import {
   dateLabel,
   deleteRecord,
   extractSedesList,
+  extractServiciosList,
+  normalizeGroupText,
   qrImageUrl,
   saveRecord,
   text,
@@ -81,11 +85,17 @@ export default function InventoryModule({
   const [generatedCode, setGeneratedCode] = useState<string>('')
   const [fotoEquipoFile, setFotoEquipoFile] = useState<File | null>(null)
   const [fotoPreviewUrl, setFotoPreviewUrl] = useState<string>('')
+  const [frecuenciaMantForm, setFrecuenciaMantForm] = useState<string>('')
+  const [primerMesMantForm, setPrimerMesMantForm] = useState<string>('')
+  const [frecuenciaCalForm, setFrecuenciaCalForm] = useState<string>('')
+  const [mesCalibracionForm, setMesCalibracionForm] = useState<string>('')
+  const [parametroMedirForm, setParametroMedirForm] = useState<string>('')
   const [detailEquipo, setDetailEquipo] = useState<DataRow | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const sedesList = extractSedesList(data)
+  const serviciosList = extractServiciosList(data)
 
   const allEquipos = data.inventario.rows.filter(r =>
     onlyInactive ? text(r, 'estado') === 'Inactivo' : text(r, 'estado') !== 'Inactivo',
@@ -120,6 +130,11 @@ export default function InventoryModule({
     setGeneratedCode(generarCodigoInternoUnico(data.inventario.rows))
     setFotoEquipoFile(null)
     setFotoPreviewUrl('')
+    setFrecuenciaMantForm('')
+    setPrimerMesMantForm('')
+    setFrecuenciaCalForm('')
+    setMesCalibracionForm('')
+    setParametroMedirForm('')
     setError('')
     setModalOpen(true)
   }
@@ -129,6 +144,12 @@ export default function InventoryModule({
     setGeneratedCode(text(eq, 'codigo_interno') || generarCodigoInternoUnico(data.inventario.rows))
     setFotoEquipoFile(null)
     setFotoPreviewUrl(text(eq, 'imagen_url'))
+    setFrecuenciaMantForm(text(eq, 'frecuencia_mantenimiento'))
+    setPrimerMesMantForm(extraerPrimerMes(text(eq, 'meses_mantenimiento')))
+    const freqCal = text(eq, 'frecuencia_calibracion')
+    setFrecuenciaCalForm(freqCal)
+    setMesCalibracionForm(freqCal === 'Anual' ? extraerPrimerMes(text(eq, 'meses_calibracion')) : '')
+    setParametroMedirForm(freqCal === 'Anual' && text(eq, 'parametro_medir') !== 'No aplica' ? text(eq, 'parametro_medir') : '')
     setError('')
     setModalOpen(true)
   }
@@ -144,7 +165,36 @@ export default function InventoryModule({
           ? text(editing, 'codigo_interno')
           : generatedCode || generarCodigoInternoUnico(data.inventario.rows)
       const codigoInventario = String(form.get('codigo_inventario') ?? '').trim() || 'No registra'
-      const frecuencia = String(form.get('frecuencia_mantenimiento') ?? 'Cuatrimestral').trim()
+      const frecuencia = frecuenciaMantForm.trim()
+      if (!frecuencia) {
+        throw new Error('Selecciona la Frecuencia de Mantenimiento.')
+      }
+
+      const mesesMantenimiento =
+        frecuencia === 'No aplica'
+          ? 'No aplica'
+          : calcularMesesCronograma(frecuencia, primerMesMantForm)
+
+      if (frecuencia !== 'No aplica' && !mesesMantenimiento) {
+        throw new Error('Selecciona el Mes de Inicio del Cronograma de Mantenimiento.')
+      }
+
+      const freqCalibracion = frecuenciaCalForm.trim()
+      if (!freqCalibracion) {
+        throw new Error('Selecciona la Frecuencia de Calibración (Anual o No aplica).')
+      }
+
+      const aplicaCalibracion = freqCalibracion === 'Anual'
+      if (aplicaCalibracion && !mesCalibracionForm.trim()) {
+        throw new Error('Selecciona el Mes de Calibración anual.')
+      }
+      if (aplicaCalibracion && !parametroMedirForm.trim()) {
+        throw new Error('Selecciona el Parámetro Metrológico a Medir.')
+      }
+
+      const mesesCalibracion = aplicaCalibracion ? mesCalibracionForm.trim() : 'No aplica'
+      const parametroMedir = aplicaCalibracion ? parametroMedirForm.trim() : 'No aplica'
+
       const ultimoMant = editing ? text(editing, 'ultimo_mantenimiento') : ''
       const proximoMant = editing ? text(editing, 'proximo_mantenimiento') : ''
 
@@ -157,33 +207,36 @@ export default function InventoryModule({
         imagenUrl = await uploadBiomedicoFile(`equipos_fotos/${codigoInterno}`, fotoEquipoFile)
       }
 
+      const sedeClean = String(form.get('sede') ?? '').trim().replace(/\s+/g, ' ')
+      const servicioClean = normalizeGroupText(String(form.get('servicio') ?? ''))
+
       const payload: DataRow = {
         codigo_interno: codigoInterno,
         codigo_inventario: codigoInventario,
-        nombre: String(form.get('nombre') ?? '').trim().toUpperCase(),
-        marca: String(form.get('marca') ?? 'No registra').trim(),
-        modelo: String(form.get('modelo') ?? 'No registra').trim(),
-        serie: String(form.get('serie') ?? 'No registra').trim(),
-        nivel_riesgo: String(form.get('nivel_riesgo') ?? 'I').trim(),
-        registro_invima: String(form.get('registro_invima') ?? 'No aplica').trim(),
-        sede: String(form.get('sede') ?? '').trim(),
-        servicio: String(form.get('servicio') ?? 'CONSULTORIO 1').trim(),
+        nombre: normalizeGroupText(String(form.get('nombre') ?? '')),
+        marca: String(form.get('marca') ?? '').trim(),
+        modelo: String(form.get('modelo') ?? '').trim(),
+        serie: String(form.get('serie') ?? '').trim(),
+        nivel_riesgo: String(form.get('nivel_riesgo') ?? '').trim(),
+        registro_invima: String(form.get('registro_invima') ?? '').trim() || 'No aplica',
+        sede: sedeClean,
+        servicio: servicioClean,
         localizacion: String(form.get('localizacion') ?? '').trim(),
         accesorios: String(form.get('accesorios') ?? '').trim(),
         generalidades: String(form.get('generalidades') ?? '').trim(),
         frecuencia_mantenimiento: frecuencia,
-        meses_mantenimiento: String(form.get('meses_mantenimiento') ?? 'Enero, Mayo, Septiembre').trim(),
-        frecuencia_calibracion: String(form.get('frecuencia_calibracion') ?? 'No aplica').trim(),
-        meses_calibracion: String(form.get('meses_calibracion') ?? 'No aplica').trim(),
-        parametro_medir: String(form.get('parametro_medir') ?? 'No aplica').trim(),
-        estado: String(form.get('estado') ?? 'Activo').trim(),
-        vida_util: Number(form.get('vida_util') ?? 5),
+        meses_mantenimiento: mesesMantenimiento,
+        frecuencia_calibracion: freqCalibracion,
+        meses_calibracion: mesesCalibracion,
+        parametro_medir: parametroMedir,
+        estado: String(form.get('estado') ?? '').trim(),
+        vida_util: form.get('vida_util') ? Number(form.get('vida_util')) : null,
         fecha_instalacion: String(form.get('fecha_instalacion') ?? '').trim() || null,
-        tipo_adquisicion: String(form.get('tipo_adquisicion') ?? 'Compra').trim(),
+        tipo_adquisicion: String(form.get('tipo_adquisicion') ?? '').trim(),
         ultimo_mantenimiento: ultimoMant || null,
         proximo_mantenimiento: proximoMant || null,
         status_inventario: statusInv,
-        estado_funcionamiento: String(form.get('estado_funcionamiento') ?? 'Normal funcionamiento').trim(),
+        estado_funcionamiento: String(form.get('estado_funcionamiento') ?? '').trim(),
         imagen_url: imagenUrl || null,
         qr_code: codigoInterno,
         creado_por_correo: user.correo,
@@ -623,7 +676,8 @@ export default function InventoryModule({
 
                   <label className="form-field" style={{ margin: 0 }}>
                     <span>Nivel de Riesgo INVIMA *</span>
-                    <select name="nivel_riesgo" defaultValue={text(editing, 'nivel_riesgo') || 'I'}>
+                    <select name="nivel_riesgo" defaultValue={text(editing, 'nivel_riesgo')} required>
+                      <option value="">-- Seleccionar --</option>
                       {NIVELES_RIESGO.map(r => (
                         <option key={r} value={r}>
                           Clase {r}
@@ -649,11 +703,12 @@ export default function InventoryModule({
                   </label>
 
                   <label className="form-field" style={{ gridColumn: 'span 2', margin: 0 }}>
-                    <span>Registro Sanitario INVIMA</span>
+                    <span>Registro Sanitario INVIMA *</span>
                     <input
                       name="registro_invima"
-                      defaultValue={text(editing, 'registro_invima') || 'No aplica'}
+                      defaultValue={text(editing, 'registro_invima')}
                       placeholder="Ej. 2020DM-0022086 o No aplica"
+                      required
                     />
                   </label>
                 </div>
@@ -777,27 +832,43 @@ export default function InventoryModule({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
                 <label className="form-field" style={{ margin: 0 }}>
                   <span>Marca *</span>
-                  <input name="marca" defaultValue={text(editing, 'marca') || 'No registra'} required />
+                  <input
+                    name="marca"
+                    defaultValue={text(editing, 'marca')}
+                    placeholder="Ej. MINDRAY, WELCH ALLYN..."
+                    required
+                  />
                 </label>
                 <label className="form-field" style={{ margin: 0 }}>
                   <span>Modelo *</span>
-                  <input name="modelo" defaultValue={text(editing, 'modelo') || 'No registra'} required />
+                  <input
+                    name="modelo"
+                    defaultValue={text(editing, 'modelo')}
+                    placeholder="Ej. BS-380 o No registra"
+                    required
+                  />
                 </label>
                 <label className="form-field" style={{ margin: 0 }}>
                   <span>Número de Serie *</span>
-                  <input name="serie" defaultValue={text(editing, 'serie') || 'No registra'} required />
+                  <input
+                    name="serie"
+                    defaultValue={text(editing, 'serie')}
+                    placeholder="Ej. S/N o No registra"
+                    required
+                  />
                 </label>
                 <label className="form-field" style={{ margin: 0 }}>
-                  <span>N.º de Inventario / Placa</span>
+                  <span>N.º de Inventario / Placa *</span>
                   <input
                     name="codigo_inventario"
-                    defaultValue={text(editing, 'codigo_inventario') || 'No registra'}
+                    defaultValue={text(editing, 'codigo_inventario')}
                     placeholder="Ej. EB-1 o No registra"
+                    required
                   />
                 </label>
               </div>
 
-              {/* BLOQUE 3: Ubicación, Frecuencias, Estado y Adquisición */}
+              {/* BLOQUE 3: Ubicación, Frecuencias, Cronograma Inteligente, Estado y Adquisición */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
                 <label className="form-field" style={{ margin: 0 }}>
                   <span>Sede *</span>
@@ -805,7 +876,7 @@ export default function InventoryModule({
                     name="sede"
                     list="sedes-inventario-list"
                     defaultValue={text(editing, 'sede')}
-                    placeholder="Ej. Sede Bucaramanga, Sede Socorro..."
+                    placeholder="Escribe o selecciona la sede..."
                     required
                   />
                   <datalist id="sedes-inventario-list">
@@ -818,21 +889,35 @@ export default function InventoryModule({
                   <span>Servicio / Área *</span>
                   <input
                     name="servicio"
-                    defaultValue={text(editing, 'servicio') || 'CONSULTORIO 1'}
-                    placeholder="Ej. CONSULTORIO 1, LABORATORIO..."
+                    list="servicios-inventario-list"
+                    defaultValue={text(editing, 'servicio')}
+                    placeholder="Escribe o selecciona el servicio..."
                     required
                   />
+                  <datalist id="servicios-inventario-list">
+                    {serviciosList.map(srv => (
+                      <option key={srv} value={srv} />
+                    ))}
+                  </datalist>
                 </label>
                 <label className="form-field" style={{ margin: 0 }}>
                   <span>Localización específica</span>
                   <input name="localizacion" defaultValue={text(editing, 'localizacion')} placeholder="Piso / Cubículo" />
                 </label>
+
+                {/* Frecuencia de Mantenimiento + Selección de 1.er Mes con Cálculo Automático */}
                 <label className="form-field" style={{ margin: 0 }}>
                   <span>Frecuencia Mantenimiento *</span>
                   <select
                     name="frecuencia_mantenimiento"
-                    defaultValue={text(editing, 'frecuencia_mantenimiento') || 'Cuatrimestral'}
+                    value={frecuenciaMantForm}
+                    onChange={e => {
+                      setFrecuenciaMantForm(e.target.value)
+                      if (e.target.value === 'No aplica') setPrimerMesMantForm('')
+                    }}
+                    required
                   >
+                    <option value="">-- Seleccionar frecuencia --</option>
                     {FRECUENCIAS_MANTENIMIENTO.map(f => (
                       <option key={f} value={f}>
                         {f}
@@ -840,41 +925,117 @@ export default function InventoryModule({
                     ))}
                   </select>
                 </label>
+
+                {frecuenciaMantForm && frecuenciaMantForm !== 'No aplica' ? (
+                  <>
+                    <label className="form-field" style={{ margin: 0 }}>
+                      <span>Mes de Inicio (Mantenimiento) *</span>
+                      <select
+                        value={primerMesMantForm}
+                        onChange={e => setPrimerMesMantForm(e.target.value)}
+                        required
+                      >
+                        <option value="">-- Seleccionar 1.er mes --</option>
+                        {MESES_ANIO.map(m => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="form-field" style={{ margin: 0 }}>
+                      <span>Cronograma Anual Asignado</span>
+                      <input
+                        readOnly
+                        value={
+                          primerMesMantForm
+                            ? calcularMesesCronograma(frecuenciaMantForm, primerMesMantForm)
+                            : 'Selecciona el mes de inicio...'
+                        }
+                        style={{
+                          background: '#EBFEFF',
+                          color: '#007DFC',
+                          fontWeight: 700,
+                          borderColor: '#13D3F7',
+                        }}
+                      />
+                    </label>
+                  </>
+                ) : (
+                  <label className="form-field" style={{ gridColumn: 'span 2', margin: 0 }}>
+                    <span>Cronograma de Mantenimiento</span>
+                    <input
+                      readOnly
+                      value={
+                        frecuenciaMantForm === 'No aplica'
+                          ? 'No aplica mantenimiento programado'
+                          : 'Selecciona primero la frecuencia de mantenimiento...'
+                      }
+                      style={{ background: '#F1F5F9', color: '#64748B' }}
+                    />
+                  </label>
+                )}
+
+                {/* Frecuencia de Calibración (Solo Anual o No aplica) + Campos Condicionales */}
                 <label className="form-field" style={{ margin: 0 }}>
-                  <span>Meses de Cronograma *</span>
-                  <input
-                    name="meses_mantenimiento"
-                    list="cronogramas-list"
-                    defaultValue={text(editing, 'meses_mantenimiento') || 'Enero, Mayo, Septiembre'}
+                  <span>Frecuencia Calibración *</span>
+                  <select
+                    name="frecuencia_calibracion"
+                    value={frecuenciaCalForm}
+                    onChange={e => {
+                      setFrecuenciaCalForm(e.target.value)
+                      if (e.target.value !== 'Anual') {
+                        setMesCalibracionForm('')
+                        setParametroMedirForm('')
+                      }
+                    }}
                     required
-                  />
-                  <datalist id="cronogramas-list">
-                    {CRONOGRAMAS_SUGERIDOS.map(c => (
-                      <option key={c} value={c} />
-                    ))}
-                  </datalist>
-                </label>
-                <label className="form-field" style={{ margin: 0 }}>
-                  <span>Frecuencia Calibración</span>
-                  <select name="frecuencia_calibracion" defaultValue={text(editing, 'frecuencia_calibracion') || 'No aplica'}>
+                  >
+                    <option value="">-- Seleccionar --</option>
                     <option value="No aplica">No aplica</option>
                     <option value="Anual">Anual</option>
-                    <option value="Semestral">Semestral</option>
                   </select>
                 </label>
+
+                {frecuenciaCalForm === 'Anual' && (
+                  <>
+                    <label className="form-field" style={{ margin: 0 }}>
+                      <span>Mes de Calibración (Anual) *</span>
+                      <select
+                        value={mesCalibracionForm}
+                        onChange={e => setMesCalibracionForm(e.target.value)}
+                        required
+                      >
+                        <option value="">-- Seleccionar mes --</option>
+                        {MESES_ANIO.map(m => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="form-field" style={{ margin: 0 }}>
+                      <span>Parámetro Metrológico a Medir *</span>
+                      <select
+                        value={parametroMedirForm}
+                        onChange={e => setParametroMedirForm(e.target.value)}
+                        required
+                      >
+                        <option value="">-- Seleccionar parámetro --</option>
+                        {PARAMETROS_MEDICION.map(p => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+
                 <label className="form-field" style={{ margin: 0 }}>
-                  <span>Parámetro Metrológico a Medir</span>
-                  <select name="parametro_medir" defaultValue={text(editing, 'parametro_medir') || 'No aplica'}>
-                    {PARAMETROS_MEDICION.map(p => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="form-field" style={{ margin: 0 }}>
-                  <span>Estado del Activo</span>
-                  <select name="estado" defaultValue={text(editing, 'estado') || 'Activo'}>
+                  <span>Estado del Activo *</span>
+                  <select name="estado" defaultValue={text(editing, 'estado')} required>
+                    <option value="">-- Seleccionar --</option>
                     {ESTADOS_EQUIPO.map(e => (
                       <option key={e} value={e}>
                         {e}
@@ -883,11 +1044,13 @@ export default function InventoryModule({
                   </select>
                 </label>
                 <label className="form-field" style={{ margin: 0 }}>
-                  <span>Estado de Funcionamiento</span>
+                  <span>Estado de Funcionamiento *</span>
                   <select
                     name="estado_funcionamiento"
-                    defaultValue={text(editing, 'estado_funcionamiento') || 'Normal funcionamiento'}
+                    defaultValue={text(editing, 'estado_funcionamiento')}
+                    required
                   >
+                    <option value="">-- Seleccionar --</option>
                     {ESTADOS_FUNCIONAMIENTO.map(ef => (
                       <option key={ef} value={ef}>
                         {ef}
@@ -896,8 +1059,9 @@ export default function InventoryModule({
                   </select>
                 </label>
                 <label className="form-field" style={{ margin: 0 }}>
-                  <span>Tipo de Adquisición</span>
-                  <select name="tipo_adquisicion" defaultValue={text(editing, 'tipo_adquisicion') || 'Compra'}>
+                  <span>Tipo de Adquisición *</span>
+                  <select name="tipo_adquisicion" defaultValue={text(editing, 'tipo_adquisicion')} required>
+                    <option value="">-- Seleccionar --</option>
                     {TIPOS_ADQUISICION.map(ta => (
                       <option key={ta} value={ta}>
                         {ta}
@@ -910,8 +1074,16 @@ export default function InventoryModule({
                   <input type="date" name="fecha_instalacion" defaultValue={text(editing, 'fecha_instalacion')} />
                 </label>
                 <label className="form-field" style={{ margin: 0 }}>
-                  <span>Vida Útil (Años)</span>
-                  <input type="number" name="vida_util" defaultValue={text(editing, 'vida_util') || '5'} min={1} max={30} />
+                  <span>Vida Útil (Años) *</span>
+                  <input
+                    type="number"
+                    name="vida_util"
+                    defaultValue={text(editing, 'vida_util')}
+                    placeholder="Ej. 5, 10..."
+                    min={1}
+                    max={30}
+                    required
+                  />
                 </label>
               </div>
 
@@ -925,14 +1097,13 @@ export default function InventoryModule({
               </label>
 
               <label className="form-field" style={{ margin: 0 }}>
-                <span>Generalidades (Función, cuidados, limpieza y rutina preventiva)</span>
+                <span>Generalidades (Función, cuidados, limpieza y rutina preventiva) *</span>
                 <textarea
                   name="generalidades"
                   rows={3}
-                  defaultValue={
-                    text(editing, 'generalidades') ||
-                    '1. FUNCIÓN DEL EQUIPO: Dispositivo biomédico para asistencia clínica.\n2. CUIDADOS GENERALES: Mantener en superficie estable y libre de humedad.\n3. LIMPIEZA Y DESINFECCIÓN: Paño suave con desinfectante de amonio cuaternario.'
-                  }
+                  defaultValue={text(editing, 'generalidades')}
+                  placeholder="Describe la función del equipo, cuidados generales, rutina de limpieza y desinfección..."
+                  required
                 />
               </label>
 
