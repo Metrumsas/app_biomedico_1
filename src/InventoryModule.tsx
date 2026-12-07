@@ -346,9 +346,13 @@ export default function InventoryModule({
       const statusInv =
         proximoMant && proximoMant < today ? 'Red' : String(form.get('status_inventario') ?? 'Green')
 
-      let imagenUrl = editing ? text(editing, 'imagen_url') : ''
+      let imagenUrl = editing ? text(editing, 'imagen_url') || fotoPreviewUrl : fotoPreviewUrl
       if (fotoEquipoFile) {
-        imagenUrl = await uploadBiomedicoFile(`equipos_fotos/${codigoInterno}`, fotoEquipoFile)
+        try {
+          imagenUrl = await uploadBiomedicoFile(`equipos_fotos/${codigoInterno}`, fotoEquipoFile)
+        } catch {
+          imagenUrl = fotoPreviewUrl || imagenUrl
+        }
       }
 
       const sedeClean = String(form.get('sede') ?? '').trim().replace(/\s+/g, ' ')
@@ -797,21 +801,41 @@ export default function InventoryModule({
       {/* Modal de Detalle (Inventario_Detail de AppSheet con Anexos, Reportes, Certificados y QR) */}
       {detailEquipo && (
         <EquipmentDetailDrawer
-          equipo={detailEquipo}
+          equipo={
+            data.inventario.rows.find(
+              r =>
+                text(r, 'id') === text(detailEquipo, 'id') ||
+                text(r, 'codigo_interno') === text(detailEquipo, 'codigo_interno'),
+            ) ?? detailEquipo
+          }
           data={data}
-          user={user}
           onClose={() => setDetailEquipo(null)}
           onEdit={() => {
-            openEdit(detailEquipo)
+            const liveEq =
+              data.inventario.rows.find(
+                r =>
+                  text(r, 'id') === text(detailEquipo, 'id') ||
+                  text(r, 'codigo_interno') === text(detailEquipo, 'codigo_interno'),
+              ) ?? detailEquipo
+            openEdit(liveEq)
           }}
-          onRefresh={onRefresh}
           onQuickMaintenance={() => {
-            const eq = detailEquipo
+            const eq =
+              data.inventario.rows.find(
+                r =>
+                  text(r, 'id') === text(detailEquipo, 'id') ||
+                  text(r, 'codigo_interno') === text(detailEquipo, 'codigo_interno'),
+              ) ?? detailEquipo
             setDetailEquipo(null)
             onQuickMaintenance(eq)
           }}
           onQuickCalibration={() => {
-            const eq = detailEquipo
+            const eq =
+              data.inventario.rows.find(
+                r =>
+                  text(r, 'id') === text(detailEquipo, 'id') ||
+                  text(r, 'codigo_interno') === text(detailEquipo, 'codigo_interno'),
+              ) ?? detailEquipo
             setDetailEquipo(null)
             onQuickCalibration(eq)
           }}
@@ -1511,32 +1535,22 @@ export default function InventoryModule({
 function EquipmentDetailDrawer({
   equipo,
   data,
-  user,
   onClose,
   onEdit,
-  onRefresh,
   onQuickMaintenance,
   onQuickCalibration,
 }: {
   equipo: DataRow
   data: DashboardData
-  user: Profile
   onClose: () => void
   onEdit: () => void
-  onRefresh: () => void
   onQuickMaintenance: () => void
   onQuickCalibration: () => void
 }) {
-  const [tipoAnexo, setTipoAnexo] = useState('')
-  const [archivoAnexo, setArchivoAnexo] = useState<File | null>(null)
-  const [urlAnexo, setUrlAnexo] = useState('')
-  const [editingAnexo, setEditingAnexo] = useState<DataRow | null>(null)
-  const [uploading, setUploading] = useState(false)
-
-  const tiposAnexoList = extractTiposAnexoEquipo(data)
-
   const eqId = text(equipo, 'id')
   const eqCode = text(equipo, 'codigo_interno')
+  const fotoUrl = text(equipo, 'imagen_url')
+  const isRed = text(equipo, 'status_inventario') === 'Red'
 
   const reportes = data.reportesMantenimiento.rows.filter(
     r => text(r, 'inventario_id') === eqId || text(r, 'codigo_interno') === eqCode,
@@ -1553,46 +1567,6 @@ function EquipmentDetailDrawer({
   const repuestos = data.repuestosCotizar.rows.filter(
     r => text(r, 'inventario_id') === eqId || text(r, 'codigo_interno') === eqCode,
   )
-
-  async function handleSaveAnexo(e: React.FormEvent) {
-    e.preventDefault()
-    if (!tipoAnexo.trim()) {
-      alert('Escribe o selecciona el tipo / título del soporte (ej. Manual de Usuario, INVIMA, Factura).')
-      return
-    }
-    if (!editingAnexo && !archivoAnexo && !urlAnexo.trim()) {
-      alert('Selecciona un archivo PDF para cargar.')
-      return
-    }
-    setUploading(true)
-    try {
-      let finalUrl = urlAnexo.trim() || (editingAnexo ? text(editingAnexo, 'soporte_url') : '')
-      if (archivoAnexo) {
-        finalUrl = await uploadBiomedicoFile(`anexos/${eqCode}`, archivoAnexo)
-      }
-      await saveRecord(
-        'inventarioAnexos',
-        {
-          inventario_id: eqId,
-          codigo_interno: eqCode,
-          equipo_nombre: text(equipo, 'nombre'),
-          tipo_anexo: tipoAnexo.trim(),
-          soporte_url: finalUrl,
-          usuario_correo: user.correo,
-        },
-        editingAnexo ? text(editingAnexo, 'id') : undefined,
-      )
-      setTipoAnexo('')
-      setArchivoAnexo(null)
-      setUrlAnexo('')
-      setEditingAnexo(null)
-      onRefresh()
-    } catch (err) {
-      alert(errorMessage(err))
-    } finally {
-      setUploading(false)
-    }
-  }
 
   return (
     <div className="record-dialog-backdrop" role="dialog" aria-modal="true">
@@ -1625,79 +1599,185 @@ function EquipmentDetailDrawer({
         </header>
 
         <div className="record-dialog-body" style={{ maxHeight: '80vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {/* Resumen Superior + Foto + QR */}
+          {/* BLOQUE SUPERIOR: Datos Técnicos + Fotografía del Equipo + Etiqueta QR */}
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: text(equipo, 'imagen_url') ? '130px 1fr auto' : '1fr auto',
-              gap: 16,
+              gridTemplateColumns: '1fr 170px 150px',
+              gap: 14,
               padding: 16,
               background: '#f8fafc',
-              borderRadius: 10,
+              borderRadius: 14,
               border: '1px solid #e2e8f0',
-              alignItems: 'center',
+              alignItems: 'stretch',
             }}
           >
-            {text(equipo, 'imagen_url') && (
-              <img
-                src={text(equipo, 'imagen_url')}
-                alt={text(equipo, 'nombre')}
-                style={{
-                  width: 130,
-                  height: 112,
-                  objectFit: 'cover',
-                  borderRadius: 10,
-                  border: '1px solid #cbd5e1',
-                  background: '#fff',
-                }}
-              />
-            )}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
-              <div>
-                <div style={{ fontSize: 11, color: '#64748b' }}>MARCA / MODELO</div>
-                <strong>
+            {/* Columna Izquierda: 6 tarjetas de especificaciones técnicas */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, alignContent: 'center' }}>
+              <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '9px 11px' }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 3 }}>
+                  MARCA / MODELO
+                </div>
+                <strong style={{ fontSize: 12.5, color: '#0A2540' }}>
                   {text(equipo, 'marca')} · {text(equipo, 'modelo')}
                 </strong>
               </div>
-              <div>
-                <div style={{ fontSize: 11, color: '#64748b' }}>SERIE</div>
-                <strong>{text(equipo, 'serie')}</strong>
+              <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '9px 11px' }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 3 }}>
+                  NÚMERO DE SERIE
+                </div>
+                <strong style={{ fontSize: 12.5, color: '#0A2540' }}>{text(equipo, 'serie')}</strong>
               </div>
-              <div>
-                <div style={{ fontSize: 11, color: '#64748b' }}>RIESGO / INVIMA</div>
-                <strong>
+              <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '9px 11px' }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 3 }}>
+                  RIESGO / INVIMA
+                </div>
+                <strong style={{ fontSize: 12.5, color: '#0A2540' }}>
                   Clase {text(equipo, 'nivel_riesgo')} · {text(equipo, 'registro_invima')}
                 </strong>
               </div>
-              <div>
-                <div style={{ fontSize: 11, color: '#64748b' }}>FRECUENCIA MANTENIMIENTO</div>
-                <strong>
+              <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '9px 11px' }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 3 }}>
+                  FRECUENCIA MANTENIMIENTO
+                </div>
+                <strong style={{ fontSize: 12.5, color: '#0A2540' }}>
                   {text(equipo, 'frecuencia_mantenimiento')} ({text(equipo, 'meses_mantenimiento')})
                 </strong>
               </div>
-              <div>
-                <div style={{ fontSize: 11, color: '#64748b' }}>ÚLTIMO / PRÓXIMO MANT.</div>
-                <strong>
+              <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '9px 11px' }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 3 }}>
+                  ÚLTIMO / PRÓXIMO MANT.
+                </div>
+                <strong style={{ fontSize: 12.5, color: '#0A2540' }}>
                   {dateLabel(text(equipo, 'ultimo_mantenimiento'))} → {dateLabel(text(equipo, 'proximo_mantenimiento'))}
                 </strong>
               </div>
-              <div>
-                <div style={{ fontSize: 11, color: '#64748b' }}>CALIBRACIÓN / PARÁMETRO</div>
-                <strong>
+              <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '9px 11px' }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 3 }}>
+                  CALIBRACIÓN / PARÁMETRO
+                </div>
+                <strong style={{ fontSize: 12.5, color: '#0A2540' }}>
                   {text(equipo, 'frecuencia_calibracion')} ({text(equipo, 'parametro_medir')})
                 </strong>
               </div>
             </div>
 
-            <div style={{ textAlign: 'center', padding: '6px 10px', background: '#fff', borderRadius: 8, border: '1px solid #cbd5e1' }}>
-              <img src={qrImageUrl(eqCode, 110)} alt="QR Equipo" style={{ width: 92, height: 92, display: 'block', margin: '0 auto' }} />
+            {/* Columna Central: Fotografía del Equipo */}
+            <div
+              style={{
+                background: '#ffffff',
+                border: '1px solid #cbd5e1',
+                borderRadius: 12,
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                textAlign: 'center',
+                gap: 6,
+              }}
+            >
+              <span style={{ fontSize: 10.5, fontWeight: 800, color: '#0A2540', textTransform: 'uppercase' }}>
+                FOTO DEL EQUIPO
+              </span>
+              {fotoUrl ? (
+                <img
+                  src={fotoUrl}
+                  alt={text(equipo, 'nombre')}
+                  style={{
+                    width: '100%',
+                    height: 108,
+                    objectFit: 'cover',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    background: '#fff',
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: '100%',
+                    height: 108,
+                    borderRadius: 8,
+                    background: 'linear-gradient(145deg, #eff6ff, #e2e8f0)',
+                    border: '1px solid #cbd5e1',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#64748b',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    padding: 8,
+                  }}
+                >
+                  Sin fotografía registrada
+                </div>
+              )}
+              <span
+                style={{
+                  fontSize: 10.5,
+                  color: isRed ? '#b91c1c' : '#15803d',
+                  fontWeight: 700,
+                }}
+              >
+                ● {text(equipo, 'estado') || 'Activo'} · {text(equipo, 'estado_funcionamiento') || 'Normal'}
+              </span>
+            </div>
+
+            {/* Columna Derecha: Etiqueta QR Oficial */}
+            <div
+              style={{
+                background: '#EBFEFF',
+                border: '1px solid #13D3F7',
+                borderRadius: 12,
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                textAlign: 'center',
+                gap: 4,
+              }}
+            >
+              <span style={{ fontSize: 10.5, fontWeight: 800, color: '#007DFC', letterSpacing: '0.04em' }}>
+                ETIQUETA QR
+              </span>
+              <div
+                style={{
+                  width: 94,
+                  height: 94,
+                  background: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 8,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 4,
+                }}
+              >
+                <img
+                  src={qrImageUrl(eqCode, 110)}
+                  alt="QR Equipo"
+                  style={{ width: 84, height: 84, display: 'block' }}
+                />
+              </div>
+              <strong style={{ fontSize: 10, color: '#0A2540', letterSpacing: '0.02em' }}>{eqCode}</strong>
               <a
                 href={`/equipo-qr?codigo=${encodeURIComponent(eqCode)}`}
                 target="_blank"
                 rel="noreferrer"
-                style={{ fontSize: 11, color: '#1089FE', textDecoration: 'none', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 3, marginTop: 4 }}
+                style={{
+                  fontSize: 10.5,
+                  color: '#007DFC',
+                  textDecoration: 'none',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 3,
+                }}
               >
-                <QrCode size={12} /> Vista QR pública
+                <QrCode size={11} /> Vista QR pública
               </a>
             </div>
           </div>
@@ -1714,8 +1794,8 @@ function EquipmentDetailDrawer({
 
           {/* Generalidades */}
           {text(equipo, 'generalidades') && (
-            <div style={{ padding: 14, borderRadius: 8, border: '1px solid #e2e8f0', background: '#fff' }}>
-              <strong style={{ fontSize: 12, color: '#334155', display: 'block', marginBottom: 6 }}>
+            <div style={{ padding: 14, borderRadius: 10, border: '1px solid #e2e8f0', background: '#fff' }}>
+              <strong style={{ fontSize: 11.5, color: '#334155', display: 'block', marginBottom: 6 }}>
                 GENERALIDADES Y RUTINA DEL EQUIPO
               </strong>
               <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-line', color: '#475569' }}>
@@ -1724,72 +1804,29 @@ function EquipmentDetailDrawer({
             </div>
           )}
 
-          {/* Sección 1: Anexos del Equipo (INVIMA, Manual, Ficha Técnica, Factura, Certificado) */}
-          <div style={{ padding: 14, borderRadius: 8, border: '1px solid #e2e8f0', background: '#fff' }}>
-            <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>
-              Anexos y Soportes Documentales del Equipo ({anexos.length}) · Manuales, Ficha Técnica, INVIMA, Facturas
-            </h3>
-            <form
-              onSubmit={handleSaveAnexo}
+          {/* Sección 1: Anexos y Soportes Documentales del Equipo (Solo visualización en la ficha; se agregan/editan desde "Editar") */}
+          <div style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid #e2e8f0', background: '#fff' }}>
+            <div
               style={{
-                display: 'grid',
-                gridTemplateColumns: '1.2fr 1.2fr auto',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
                 gap: 8,
-                alignItems: 'end',
-                marginBottom: 12,
-                padding: 10,
-                borderRadius: 8,
-                background: '#f8fafc',
-                border: editingAnexo ? '1.5px solid #007DFC' : '1px solid #e2e8f0',
+                marginBottom: 10,
               }}
             >
-              <label className="form-field" style={{ margin: 0 }}>
-                <span>Tipo / Título del Soporte Documental *</span>
-                <input
-                  list="tipos-anexo-detail-list"
-                  value={tipoAnexo}
-                  onChange={e => setTipoAnexo(e.target.value)}
-                  placeholder="Ej. Manual de Usuario, Ficha Técnica, INVIMA, Factura..."
-                  required
-                />
-                <datalist id="tipos-anexo-detail-list">
-                  {tiposAnexoList.map(t => (
-                    <option key={t} value={t} />
-                  ))}
-                </datalist>
-              </label>
-              <label className="form-field" style={{ margin: 0 }}>
-                <span>Archivo PDF {editingAnexo ? '(Opcional si solo editas el título)' : '*'}</span>
-                <input
-                  type="file"
-                  accept=".pdf,application/pdf,image/*"
-                  onChange={e => setArchivoAnexo(e.target.files?.[0] ?? null)}
-                  style={{ padding: '5px 8px', fontSize: 12 }}
-                />
-              </label>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {editingAnexo && (
-                  <button
-                    type="button"
-                    className="button button-secondary"
-                    onClick={() => {
-                      setEditingAnexo(null)
-                      setTipoAnexo('')
-                      setArchivoAnexo(null)
-                      setUrlAnexo('')
-                    }}
-                  >
-                    Cancelar
-                  </button>
-                )}
-                <button type="submit" className="button button-primary" disabled={uploading}>
-                  <Upload size={14} />{' '}
-                  {uploading ? 'Guardando…' : editingAnexo ? 'Actualizar Soporte' : 'Cargar Soporte PDF'}
-                </button>
-              </div>
-            </form>
+              <h3 style={{ margin: 0, fontSize: 14, color: '#0A2540' }}>
+                Anexos y Soportes Documentales del Equipo ({anexos.length})
+              </h3>
+              <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                Para agregar o editar soportes usa el botón &ldquo;Editar&rdquo; del equipo
+              </span>
+            </div>
             {anexos.length === 0 ? (
-              <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>Sin anexos cargados aún.</p>
+              <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>
+                Sin anexos cargados aún. Haz clic en &ldquo;Editar&rdquo; en la parte superior para adjuntar Manuales, Ficha Técnica, INVIMA o Facturas.
+              </p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {anexos.map(a => (
@@ -1799,54 +1836,27 @@ function EquipmentDetailDrawer({
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
-                      padding: '8px 12px',
-                      background: editingAnexo && text(editingAnexo, 'id') === text(a, 'id') ? '#EBFEFF' : '#f8fafc',
-                      borderRadius: 6,
-                      border: editingAnexo && text(editingAnexo, 'id') === text(a, 'id') ? '1px solid #007DFC' : '1px solid #e2e8f0',
+                      padding: '9px 12px',
+                      background: '#f8fafc',
+                      borderRadius: 8,
+                      border: '1px solid #e2e8f0',
                     }}
                   >
                     <div>
-                      <strong>{text(a, 'tipo_anexo')}</strong>
+                      <strong style={{ fontSize: 12.5, color: '#0A2540' }}>{text(a, 'tipo_anexo')}</strong>
                       <span style={{ fontSize: 11.5, color: '#64748b', marginLeft: 8 }}>
                         ({dateLabel(text(a, 'creado_en').slice(0, 10))})
                       </span>
                     </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <a
-                        href={text(a, 'soporte_url')}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="button button-secondary"
-                        style={{ minHeight: 28, padding: '3px 10px', fontSize: 12, textDecoration: 'none' }}
-                      >
-                        <ExternalLink size={13} /> Abrir PDF
-                      </a>
-                      <button
-                        type="button"
-                        className="button button-secondary"
-                        style={{ minHeight: 28, padding: '3px 9px', fontSize: 12 }}
-                        onClick={() => {
-                          setEditingAnexo(a)
-                          setTipoAnexo(text(a, 'tipo_anexo'))
-                          setUrlAnexo(text(a, 'soporte_url'))
-                          setArchivoAnexo(null)
-                        }}
-                      >
-                        <Edit3 size={13} /> Editar
-                      </button>
-                      <button
-                        type="button"
-                        className="button button-secondary"
-                        style={{ minHeight: 28, padding: '3px 8px', color: '#b91c1c' }}
-                        onClick={async () => {
-                          if (!window.confirm(`¿Eliminar el soporte "${text(a, 'tipo_anexo')}"?`)) return
-                          await deleteRecord('inventarioAnexos', text(a, 'id'))
-                          onRefresh()
-                        }}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
+                    <a
+                      href={text(a, 'soporte_url')}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="button button-secondary"
+                      style={{ minHeight: 28, padding: '4px 10px', fontSize: 11.5, textDecoration: 'none' }}
+                    >
+                      <ExternalLink size={13} /> Abrir PDF
+                    </a>
                   </div>
                 ))}
               </div>
