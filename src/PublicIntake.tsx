@@ -21,6 +21,8 @@ import {
 import type { DataRow } from './lib/dashboard-data'
 import { generarHojaVidaPdf } from './lib/biomedico-pdf'
 import { errorMessage } from './lib/portal-api'
+import { ImageLightboxModal } from './lib/ImageLightbox'
+import type { LightboxImage } from './lib/ImageLightbox'
 import { supabase } from './lib/supabase'
 
 export default function PublicIntake({
@@ -339,6 +341,7 @@ function PublicQrEquipmentView({ onNavigate }: { onNavigate: (path: string) => v
   const [codigo, setCodigo] = useState(initialCode)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [lightbox, setLightbox] = useState<LightboxImage | null>(null)
   const [result, setResult] = useState<{
     equipo: DataRow
     reportes: DataRow[]
@@ -502,11 +505,52 @@ function PublicQrEquipmentView({ onNavigate }: { onNavigate: (path: string) => v
                   <strong>{text(eq, 'codigo_inventario')}</strong> · Riesgo: <strong>Clase {text(eq, 'nivel_riesgo')}</strong>
                 </p>
               </div>
-              <img
-                src={qrImageUrl(text(eq, 'codigo_interno'), 100)}
-                alt="QR Equipo"
-                style={{ width: 78, height: 78, borderRadius: 8, border: '1px solid #cbd5e1' }}
-              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                {text(eq, 'imagen_url') && (
+                  <img
+                    src={text(eq, 'imagen_url')}
+                    alt={text(eq, 'nombre')}
+                    title="Haz clic para ver la fotografía completa"
+                    onClick={() =>
+                      setLightbox({
+                        src: text(eq, 'imagen_url'),
+                        title: `Fotografía del Equipo · ${text(eq, 'nombre')}`,
+                        subtitle: `${text(eq, 'codigo_interno')} · ${text(eq, 'sede')} · ${text(eq, 'servicio')}`,
+                      })
+                    }
+                    style={{
+                      width: 82,
+                      height: 82,
+                      objectFit: 'cover',
+                      borderRadius: 10,
+                      border: '1px solid #cbd5e1',
+                      background: '#fff',
+                      cursor: 'zoom-in',
+                    }}
+                  />
+                )}
+                <img
+                  src={qrImageUrl(text(eq, 'codigo_interno'), 220)}
+                  alt="QR Equipo"
+                  title="Haz clic para ampliar la Etiqueta QR"
+                  onClick={() =>
+                    setLightbox({
+                      src: qrImageUrl(text(eq, 'codigo_interno'), 420),
+                      title: `Etiqueta QR Oficial · ${text(eq, 'nombre')}`,
+                      subtitle: `Código Único: ${text(eq, 'codigo_interno')}`,
+                    })
+                  }
+                  style={{
+                    width: 82,
+                    height: 82,
+                    borderRadius: 10,
+                    border: '1px solid #13D3F7',
+                    background: '#fff',
+                    padding: 4,
+                    cursor: 'zoom-in',
+                  }}
+                />
+              </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
@@ -579,6 +623,8 @@ function PublicQrEquipmentView({ onNavigate }: { onNavigate: (path: string) => v
           </div>
         )}
       </section>
+
+      <ImageLightboxModal image={lightbox} onClose={() => setLightbox(null)} />
     </div>
   )
 }

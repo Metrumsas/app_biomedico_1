@@ -48,6 +48,8 @@ import {
 } from './lib/biomedico-pdf'
 import { errorMessage, portalRequest } from './lib/portal-api'
 import type { Profile } from './lib/portal-api'
+import { ImageLightboxModal } from './lib/ImageLightbox'
+import type { LightboxImage } from './lib/ImageLightbox'
 
 const TIPOS_ANEXO_SUGERIDOS = [
   'Manual de Usuario',
@@ -141,6 +143,7 @@ export default function InventoryModule({
   const [editingAnexoTempId, setEditingAnexoTempId] = useState<string | null>(null)
   const [anexoInputError, setAnexoInputError] = useState<string>('')
   const [detailEquipo, setDetailEquipo] = useState<DataRow | null>(null)
+  const [lightbox, setLightbox] = useState<LightboxImage | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -739,13 +742,23 @@ export default function InventoryModule({
                           <img
                             src={text(eq, 'imagen_url')}
                             alt={text(eq, 'nombre')}
+                            title="Haz clic para ver la fotografía completa"
+                            onClick={e => {
+                              e.stopPropagation()
+                              setLightbox({
+                                src: text(eq, 'imagen_url'),
+                                title: `Fotografía del Equipo · ${text(eq, 'nombre')}`,
+                                subtitle: `${eqCode} · ${text(eq, 'sede')} · ${text(eq, 'servicio')}`,
+                              })
+                            }}
                             style={{
-                              width: 36,
-                              height: 36,
+                              width: 40,
+                              height: 40,
                               borderRadius: 8,
                               objectFit: 'cover',
-                              border: '1px solid #e2e8f0',
+                              border: '1px solid #cbd5e1',
                               flexShrink: 0,
+                              cursor: 'zoom-in',
                             }}
                           />
                         )}
@@ -897,6 +910,7 @@ export default function InventoryModule({
             setDetailEquipo(null)
             onQuickCalibration(eq)
           }}
+          onOpenLightbox={img => setLightbox(img)}
         />
       )}
 
@@ -1015,12 +1029,21 @@ export default function InventoryModule({
                     <img
                       src={fotoPreviewUrl}
                       alt="Vista previa equipo"
+                      title="Haz clic para ver la fotografía completa"
+                      onClick={() =>
+                        setLightbox({
+                          src: fotoPreviewUrl,
+                          title: `Fotografía del Equipo · ${nombreEquipoForm || 'Nuevo Equipo Biomédico'}`,
+                          subtitle: `Código Único: ${generatedCode}`,
+                        })
+                      }
                       style={{
                         width: '100%',
                         height: 98,
                         objectFit: 'cover',
                         borderRadius: 8,
                         border: '1px solid #E2E8F0',
+                        cursor: 'zoom-in',
                       }}
                     />
                   ) : (
@@ -1090,8 +1113,16 @@ export default function InventoryModule({
                   </span>
                   {generatedCode && (
                     <img
-                      src={qrImageUrl(generatedCode, 110)}
+                      src={qrImageUrl(generatedCode, 220)}
                       alt="QR Automático"
+                      title="Haz clic para ampliar la Etiqueta QR"
+                      onClick={() =>
+                        setLightbox({
+                          src: qrImageUrl(generatedCode, 420),
+                          title: `Etiqueta QR Oficial · ${nombreEquipoForm || 'Equipo Biomédico'}`,
+                          subtitle: `Código Único: ${generatedCode}`,
+                        })
+                      }
                       style={{
                         width: 96,
                         height: 96,
@@ -1099,6 +1130,7 @@ export default function InventoryModule({
                         background: '#FFFFFF',
                         padding: 4,
                         border: '1px solid #CBD5E1',
+                        cursor: 'zoom-in',
                       }}
                     />
                   )}
@@ -1622,6 +1654,8 @@ export default function InventoryModule({
           </div>
         </div>
       )}
+
+      <ImageLightboxModal image={lightbox} onClose={() => setLightbox(null)} />
     </div>
   )
 }
@@ -1633,6 +1667,7 @@ function EquipmentDetailDrawer({
   onEdit,
   onQuickMaintenance,
   onQuickCalibration,
+  onOpenLightbox,
 }: {
   equipo: DataRow
   data: DashboardData
@@ -1640,6 +1675,7 @@ function EquipmentDetailDrawer({
   onEdit: () => void
   onQuickMaintenance: () => void
   onQuickCalibration: () => void
+  onOpenLightbox: (img: LightboxImage) => void
 }) {
   const eqId = text(equipo, 'id')
   const eqCode = text(equipo, 'codigo_interno')
@@ -1778,6 +1814,14 @@ function EquipmentDetailDrawer({
                 <img
                   src={fotoUrl}
                   alt={text(equipo, 'nombre')}
+                  title="Haz clic para ver la fotografía completa"
+                  onClick={() =>
+                    onOpenLightbox({
+                      src: fotoUrl,
+                      title: `Fotografía del Equipo · ${text(equipo, 'nombre')}`,
+                      subtitle: `${eqCode} · Sede: ${text(equipo, 'sede')} · Servicio: ${text(equipo, 'servicio')}`,
+                    })
+                  }
                   style={{
                     width: '100%',
                     height: 108,
@@ -1785,6 +1829,7 @@ function EquipmentDetailDrawer({
                     borderRadius: 8,
                     border: '1px solid #cbd5e1',
                     background: '#fff',
+                    cursor: 'zoom-in',
                   }}
                 />
               ) : (
@@ -1838,6 +1883,14 @@ function EquipmentDetailDrawer({
                 ETIQUETA QR
               </span>
               <div
+                title="Haz clic para ampliar la Etiqueta QR"
+                onClick={() =>
+                  onOpenLightbox({
+                    src: qrImageUrl(eqCode, 420),
+                    title: `Etiqueta QR Oficial · ${text(equipo, 'nombre')}`,
+                    subtitle: `${eqCode} · Sede: ${text(equipo, 'sede')} · Servicio: ${text(equipo, 'servicio')}`,
+                  })
+                }
                 style={{
                   width: 94,
                   height: 94,
@@ -1848,10 +1901,11 @@ function EquipmentDetailDrawer({
                   alignItems: 'center',
                   justifyContent: 'center',
                   padding: 4,
+                  cursor: 'zoom-in',
                 }}
               >
                 <img
-                  src={qrImageUrl(eqCode, 110)}
+                  src={qrImageUrl(eqCode, 220)}
                   alt="QR Equipo"
                   style={{ width: 84, height: 84, display: 'block' }}
                 />
