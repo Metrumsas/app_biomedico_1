@@ -48,6 +48,41 @@ import {
 import { errorMessage } from './lib/portal-api'
 import type { Profile } from './lib/portal-api'
 
+const TIPOS_ANEXO_SUGERIDOS = [
+  'Manual de Usuario',
+  'Ficha Técnica del Equipo',
+  'Registro Sanitario INVIMA',
+  'Factura de Compra / Comodato',
+  'Guía Rápida de Uso',
+  'Certificado de Calibración',
+  'Protocolo de Mantenimiento',
+  'Certificado de Conformidad / Garantía',
+]
+
+type DraftEquipoAnexo = {
+  tempId: string
+  existingId?: string
+  tipo_anexo: string
+  soporte_url: string
+  file?: File | null
+  fileName?: string
+  creado_en?: string
+}
+
+function extractTiposAnexoEquipo(data: DashboardData): string[] {
+  const map = new Map<string, string>()
+  for (const s of TIPOS_ANEXO_SUGERIDOS) {
+    map.set(s.toUpperCase(), s)
+  }
+  for (const row of data.inventarioAnexos.rows) {
+    const val = text(row, 'tipo_anexo').trim()
+    if (val && !map.has(val.toUpperCase())) {
+      map.set(val.toUpperCase(), val)
+    }
+  }
+  return Array.from(map.values())
+}
+
 function generarCodigoInternoUnico(existentes: DataRow[]): string {
   const used = new Set(existentes.map(r => text(r, 'codigo_interno').toUpperCase()))
   const year = new Date().getFullYear()
@@ -90,12 +125,20 @@ export default function InventoryModule({
   const [frecuenciaCalForm, setFrecuenciaCalForm] = useState<string>('')
   const [mesCalibracionForm, setMesCalibracionForm] = useState<string>('')
   const [parametroMedirForm, setParametroMedirForm] = useState<string>('')
+  const [draftAnexos, setDraftAnexos] = useState<DraftEquipoAnexo[]>([])
+  const [deletedAnexoIds, setDeletedAnexoIds] = useState<string[]>([])
+  const [anexoTipoInput, setAnexoTipoInput] = useState<string>('')
+  const [anexoFileInput, setAnexoFileInput] = useState<File | null>(null)
+  const [anexoUrlInput, setAnexoUrlInput] = useState<string>('')
+  const [editingAnexoTempId, setEditingAnexoTempId] = useState<string | null>(null)
+  const [anexoInputError, setAnexoInputError] = useState<string>('')
   const [detailEquipo, setDetailEquipo] = useState<DataRow | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const sedesList = extractSedesList(data)
   const serviciosList = extractServiciosList(data)
+  const tiposAnexoList = extractTiposAnexoEquipo(data)
 
   const allEquipos = data.inventario.rows.filter(r =>
     onlyInactive ? text(r, 'estado') === 'Inactivo' : text(r, 'estado') !== 'Inactivo',
@@ -135,13 +178,32 @@ export default function InventoryModule({
     setFrecuenciaCalForm('')
     setMesCalibracionForm('')
     setParametroMedirForm('')
+    setDraftAnexos([])
+    setDeletedAnexoIds([])
+    setAnexoTipoInput('')
+    setAnexoFileInput(null)
+    setAnexoUrlInput('')
+    setEditingAnexoTempId(null)
+    setAnexoInputError('')
     setError('')
     setModalOpen(true)
   }
 
   function openEdit(eq: DataRow) {
+    const eqId = text(eq, 'id')
+    const eqCode = text(eq, 'codigo_interno')
+    const currentAnexos: DraftEquipoAnexo[] = data.inventarioAnexos.rows
+      .filter(a => text(a, 'inventario_id') === eqId || text(a, 'codigo_interno') === eqCode)
+      .map(a => ({
+        tempId: text(a, 'id') || `existing-${Math.random().toString(36).slice(2, 8)}`,
+        existingId: text(a, 'id'),
+        tipo_anexo: text(a, 'tipo_anexo'),
+        soporte_url: text(a, 'soporte_url'),
+        creado_en: text(a, 'creado_en'),
+      }))
+
     setEditing(eq)
-    setGeneratedCode(text(eq, 'codigo_interno') || generarCodigoInternoUnico(data.inventario.rows))
+    setGeneratedCode(eqCode || generarCodigoInternoUnico(data.inventario.rows))
     setFotoEquipoFile(null)
     setFotoPreviewUrl(text(eq, 'imagen_url'))
     setFrecuenciaMantForm(text(eq, 'frecuencia_mantenimiento'))
@@ -150,8 +212,90 @@ export default function InventoryModule({
     setFrecuenciaCalForm(freqCal)
     setMesCalibracionForm(freqCal === 'Anual' ? extraerPrimerMes(text(eq, 'meses_calibracion')) : '')
     setParametroMedirForm(freqCal === 'Anual' && text(eq, 'parametro_medir') !== 'No aplica' ? text(eq, 'parametro_medir') : '')
+    setDraftAnexos(currentAnexos)
+    setDeletedAnexoIds([])
+    setAnexoTipoInput('')
+    setAnexoFileInput(null)
+    setAnexoUrlInput('')
+    setEditingAnexoTempId(null)
+    setAnexoInputError('')
     setError('')
     setModalOpen(true)
+  }
+
+  function handleSaveDraftAnexo() {
+    setAnexoInputError('')
+    const tipoClean = anexoTipoInput.trim()
+    if (!tipoClean) {
+      setAnexoInputError('Escribe o selecciona el nombre / tipo del soporte documental (ej. Manual de Usuario, INVIMA).')
+      return
+    }
+
+    if (editingAnexoTempId) {
+      const target = draftAnexos.find(a => a.tempId === editingAnexoTempId)
+      if (!target) return
+      if (!anexoFileInput && !anexoUrlInput.trim() && !target.soporte_url && !target.file) {
+        setAnexoInputError('Selecciona un archivo PDF o ingresa el enlace del soporte.')
+        return
+      }
+      setDraftAnexos(prev =>
+        prev.map(item =>
+          item.tempId === editingAnexoTempId
+            ? {
+                ...item,
+                tipo_anexo: tipoClean,
+                file: anexoFileInput ?? item.file ?? null,
+                fileName: anexoFileInput ? anexoFileInput.name : item.fileName,
+                soporte_url: anexoUrlInput.trim() || item.soporte_url,
+              }
+            : item,
+        ),
+      )
+      setEditingAnexoTempId(null)
+      setAnexoTipoInput('')
+      setAnexoFileInput(null)
+      setAnexoUrlInput('')
+      return
+    }
+
+    if (!anexoFileInput && !anexoUrlInput.trim()) {
+      setAnexoInputError('Adjunta el archivo PDF del soporte o pega su enlace.')
+      return
+    }
+
+    const newItem: DraftEquipoAnexo = {
+      tempId: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tipo_anexo: tipoClean,
+      soporte_url: anexoUrlInput.trim(),
+      file: anexoFileInput,
+      fileName: anexoFileInput ? anexoFileInput.name : undefined,
+      creado_en: new Date().toISOString(),
+    }
+    setDraftAnexos(prev => [...prev, newItem])
+    setAnexoTipoInput('')
+    setAnexoFileInput(null)
+    setAnexoUrlInput('')
+  }
+
+  function handleEditDraftAnexo(item: DraftEquipoAnexo) {
+    setAnexoInputError('')
+    setEditingAnexoTempId(item.tempId)
+    setAnexoTipoInput(item.tipo_anexo)
+    setAnexoFileInput(null)
+    setAnexoUrlInput(item.soporte_url)
+  }
+
+  function handleRemoveDraftAnexo(item: DraftEquipoAnexo) {
+    if (item.existingId) {
+      setDeletedAnexoIds(prev => [...prev, item.existingId!])
+    }
+    setDraftAnexos(prev => prev.filter(a => a.tempId !== item.tempId))
+    if (editingAnexoTempId === item.tempId) {
+      setEditingAnexoTempId(null)
+      setAnexoTipoInput('')
+      setAnexoFileInput(null)
+      setAnexoUrlInput('')
+    }
   }
 
   async function handleSaveEquipo(e: React.FormEvent<HTMLFormElement>) {
@@ -243,6 +387,59 @@ export default function InventoryModule({
       }
 
       const saved = await saveRecord('inventario', payload, editing ? text(editing, 'id') : undefined)
+      const savedId = text(saved, 'id') || (editing ? text(editing, 'id') : '')
+      const savedNombre = text(saved, 'nombre') || payload.nombre
+
+      // Eliminar anexos marcados para eliminación durante la edición
+      for (const delId of deletedAnexoIds) {
+        await deleteRecord('inventarioAnexos', delId)
+      }
+
+      // Si el usuario dejó un anexo escrito/seleccionado en los campos sin pulsar "Agregar soporte", lo incluimos automáticamente
+      const finalAnexos = [...draftAnexos]
+      if (anexoTipoInput.trim() && (anexoFileInput || anexoUrlInput.trim())) {
+        if (editingAnexoTempId) {
+          const idx = finalAnexos.findIndex(a => a.tempId === editingAnexoTempId)
+          if (idx >= 0) {
+            finalAnexos[idx] = {
+              ...finalAnexos[idx],
+              tipo_anexo: anexoTipoInput.trim(),
+              file: anexoFileInput ?? finalAnexos[idx].file ?? null,
+              soporte_url: anexoUrlInput.trim() || finalAnexos[idx].soporte_url,
+            }
+          }
+        } else {
+          finalAnexos.push({
+            tempId: `auto-${Date.now()}`,
+            tipo_anexo: anexoTipoInput.trim(),
+            soporte_url: anexoUrlInput.trim(),
+            file: anexoFileInput,
+          })
+        }
+      }
+
+      // Guardar o actualizar anexos del equipo
+      for (const anexo of finalAnexos) {
+        let finalUrl = anexo.soporte_url
+        if (anexo.file) {
+          finalUrl = await uploadBiomedicoFile(`anexos/${codigoInterno}`, anexo.file)
+        }
+        if (!finalUrl) continue
+
+        await saveRecord(
+          'inventarioAnexos',
+          {
+            inventario_id: savedId,
+            codigo_interno: codigoInterno,
+            equipo_nombre: savedNombre,
+            tipo_anexo: anexo.tipo_anexo.trim(),
+            soporte_url: finalUrl,
+            usuario_correo: user.correo,
+          },
+          anexo.existingId,
+        )
+      }
+
       setModalOpen(false)
       if (detailEquipo && editing && text(detailEquipo, 'id') === text(editing, 'id')) {
         setDetailEquipo(saved)
@@ -1107,6 +1304,194 @@ export default function InventoryModule({
                 />
               </label>
 
+              {/* BLOQUE 4: Anexos y Soportes Documentales del Equipo (PDF) */}
+              <div
+                style={{
+                  padding: 16,
+                  borderRadius: 14,
+                  background: '#F8FAFC',
+                  border: '1px solid #CBD5E1',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div>
+                    <strong style={{ fontSize: 13.5, color: '#0A2540', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <FileText size={16} color="#007DFC" /> Anexos y Soportes Documentales del Equipo (PDF)
+                    </strong>
+                    <span style={{ fontSize: 12, color: '#64748B' }}>
+                      Adjunta Manual de Usuario, Ficha Técnica, Registro Sanitario INVIMA, Factura de Compra u otros soportes en PDF.
+                    </span>
+                  </div>
+                  <span
+                    style={{
+                      padding: '3px 10px',
+                      borderRadius: 99,
+                      background: '#EBFEFF',
+                      color: '#007DFC',
+                      fontWeight: 700,
+                      fontSize: 11.5,
+                      border: '1px solid #13D3F788',
+                    }}
+                  >
+                    {draftAnexos.length} {draftAnexos.length === 1 ? 'soporte cargado' : 'soportes cargados'}
+                  </span>
+                </div>
+
+                {anexoInputError && (
+                  <div
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      background: '#FEF2F2',
+                      border: '1px solid #FECACA',
+                      color: '#B91C1C',
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {anexoInputError}
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1.2fr 1.2fr auto',
+                    gap: 10,
+                    alignItems: 'end',
+                    background: '#FFFFFF',
+                    padding: 12,
+                    borderRadius: 10,
+                    border: editingAnexoTempId ? '1.5px solid #007DFC' : '1px solid #E2E8F0',
+                  }}
+                >
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Tipo / Título del Soporte Documental</span>
+                    <input
+                      list="tipos-anexo-equipo-list"
+                      value={anexoTipoInput}
+                      onChange={e => setAnexoTipoInput(e.target.value)}
+                      placeholder="Ej. Manual de Usuario, Ficha Técnica, INVIMA, Factura..."
+                    />
+                    <datalist id="tipos-anexo-equipo-list">
+                      {tiposAnexoList.map(t => (
+                        <option key={t} value={t} />
+                      ))}
+                    </datalist>
+                  </label>
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Archivo PDF del Soporte {editingAnexoTempId ? '(Opcional si solo cambias el título)' : ''}</span>
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf,image/*"
+                      onChange={e => setAnexoFileInput(e.target.files?.[0] ?? null)}
+                      style={{ padding: '6px 8px', fontSize: 12 }}
+                    />
+                  </label>
+
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {editingAnexoTempId && (
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        onClick={() => {
+                          setEditingAnexoTempId(null)
+                          setAnexoTipoInput('')
+                          setAnexoFileInput(null)
+                          setAnexoUrlInput('')
+                          setAnexoInputError('')
+                        }}
+                      >
+                        Cancelar edición
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      style={{
+                        background: editingAnexoTempId ? '#007DFC' : '#EBFEFF',
+                        color: editingAnexoTempId ? '#FFFFFF' : '#007DFC',
+                        borderColor: '#007DFC',
+                        fontWeight: 700,
+                      }}
+                      onClick={handleSaveDraftAnexo}
+                    >
+                      <FilePlus2 size={15} /> {editingAnexoTempId ? 'Actualizar Soporte' : 'Agregar Soporte PDF'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Listado de anexos agregados / existentes con opción de Editar y Eliminar */}
+                {draftAnexos.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {draftAnexos.map(item => (
+                      <div
+                        key={item.tempId}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '8px 12px',
+                          borderRadius: 8,
+                          background: editingAnexoTempId === item.tempId ? '#EBFEFF' : '#FFFFFF',
+                          border: editingAnexoTempId === item.tempId ? '1px solid #007DFC' : '1px solid #E2E8F0',
+                          gap: 10,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <FileText size={15} color="#007DFC" />
+                          <div>
+                            <strong style={{ fontSize: 12.5, color: '#0A2540' }}>{item.tipo_anexo}</strong>
+                            <div style={{ fontSize: 11, color: '#64748B' }}>
+                              {item.fileName
+                                ? `Archivo seleccionado: ${item.fileName}`
+                                : item.soporte_url
+                                  ? 'Soporte PDF almacenado'
+                                  : 'Pendiente por subir'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          {item.soporte_url && !item.file && (
+                            <a
+                              href={item.soporte_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="button button-secondary"
+                              style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5, textDecoration: 'none' }}
+                            >
+                              <ExternalLink size={13} /> Ver PDF
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5 }}
+                            onClick={() => handleEditDraftAnexo(item)}
+                          >
+                            <Edit3 size={13} /> Editar
+                          </button>
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            style={{ minHeight: 28, padding: '3px 8px', fontSize: 11.5, color: '#B91C1C' }}
+                            onClick={() => handleRemoveDraftAnexo(item)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <footer className="record-dialog-footer" style={{ marginTop: 4 }}>
                 <button type="button" className="button button-secondary" onClick={() => setModalOpen(false)}>
                   Cancelar
@@ -1142,9 +1527,13 @@ function EquipmentDetailDrawer({
   onQuickMaintenance: () => void
   onQuickCalibration: () => void
 }) {
-  const [tipoAnexo, setTipoAnexo] = useState('INVIMA')
+  const [tipoAnexo, setTipoAnexo] = useState('')
+  const [archivoAnexo, setArchivoAnexo] = useState<File | null>(null)
   const [urlAnexo, setUrlAnexo] = useState('')
+  const [editingAnexo, setEditingAnexo] = useState<DataRow | null>(null)
   const [uploading, setUploading] = useState(false)
+
+  const tiposAnexoList = extractTiposAnexoEquipo(data)
 
   const eqId = text(equipo, 'id')
   const eqCode = text(equipo, 'codigo_interno')
@@ -1165,42 +1554,38 @@ function EquipmentDetailDrawer({
     r => text(r, 'inventario_id') === eqId || text(r, 'codigo_interno') === eqCode,
   )
 
-  async function handleAddAnexo(e: React.FormEvent) {
+  async function handleSaveAnexo(e: React.FormEvent) {
     e.preventDefault()
-    if (!urlAnexo.trim()) return
-    setUploading(true)
-    try {
-      await saveRecord('inventarioAnexos', {
-        inventario_id: eqId,
-        codigo_interno: eqCode,
-        equipo_nombre: text(equipo, 'nombre'),
-        tipo_anexo: tipoAnexo,
-        soporte_url: urlAnexo.trim(),
-        usuario_correo: user.correo,
-      })
-      setUrlAnexo('')
-      onRefresh()
-    } catch (err) {
-      alert(errorMessage(err))
-    } finally {
-      setUploading(false)
+    if (!tipoAnexo.trim()) {
+      alert('Escribe o selecciona el tipo / título del soporte (ej. Manual de Usuario, INVIMA, Factura).')
+      return
     }
-  }
-
-  async function handleUploadFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file) return
+    if (!editingAnexo && !archivoAnexo && !urlAnexo.trim()) {
+      alert('Selecciona un archivo PDF para cargar.')
+      return
+    }
     setUploading(true)
     try {
-      const publicUrl = await uploadBiomedicoFile(`anexos/${eqCode}`, file)
-      await saveRecord('inventarioAnexos', {
-        inventario_id: eqId,
-        codigo_interno: eqCode,
-        equipo_nombre: text(equipo, 'nombre'),
-        tipo_anexo: tipoAnexo,
-        soporte_url: publicUrl,
-        usuario_correo: user.correo,
-      })
+      let finalUrl = urlAnexo.trim() || (editingAnexo ? text(editingAnexo, 'soporte_url') : '')
+      if (archivoAnexo) {
+        finalUrl = await uploadBiomedicoFile(`anexos/${eqCode}`, archivoAnexo)
+      }
+      await saveRecord(
+        'inventarioAnexos',
+        {
+          inventario_id: eqId,
+          codigo_interno: eqCode,
+          equipo_nombre: text(equipo, 'nombre'),
+          tipo_anexo: tipoAnexo.trim(),
+          soporte_url: finalUrl,
+          usuario_correo: user.correo,
+        },
+        editingAnexo ? text(editingAnexo, 'id') : undefined,
+      )
+      setTipoAnexo('')
+      setArchivoAnexo(null)
+      setUrlAnexo('')
+      setEditingAnexo(null)
       onRefresh()
     } catch (err) {
       alert(errorMessage(err))
@@ -1339,37 +1724,70 @@ function EquipmentDetailDrawer({
             </div>
           )}
 
-          {/* Sección 1: Anexos del Equipo (INVIMA, Manual, Ficha Técnica, Certificado) */}
+          {/* Sección 1: Anexos del Equipo (INVIMA, Manual, Ficha Técnica, Factura, Certificado) */}
           <div style={{ padding: 14, borderRadius: 8, border: '1px solid #e2e8f0', background: '#fff' }}>
             <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>
-              Anexos del Equipo ({anexos.length}) · INVIMA, Manuales y Certificados
+              Anexos y Soportes Documentales del Equipo ({anexos.length}) · Manuales, Ficha Técnica, INVIMA, Facturas
             </h3>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-              <select
-                value={tipoAnexo}
-                onChange={e => setTipoAnexo(e.target.value)}
-                style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12.5 }}
-              >
-                <option value="INVIMA">Registro Sanitario INVIMA</option>
-                <option value="MANUAL - FICHA TECNICA">MANUAL - FICHA TÉCNICA</option>
-                <option value="Certificado de calibracion">Certificado de Calibración</option>
-                <option value="Guia rapida">Guía Rápida de Uso</option>
-                <option value="Factura / Comodato">Soporte de Adquisición / Comodato</option>
-              </select>
-              <input
-                value={urlAnexo}
-                onChange={e => setUrlAnexo(e.target.value)}
-                placeholder="Pegar URL del documento o subir PDF..."
-                style={{ flex: 1, minWidth: 200, padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12.5 }}
-              />
-              <button type="button" className="button button-secondary" disabled={uploading} onClick={handleAddAnexo}>
-                <FilePlus2 size={14} /> Agregar enlace
-              </button>
-              <label className="button button-secondary" style={{ cursor: 'pointer', margin: 0 }}>
-                <Upload size={14} /> {uploading ? 'Subiendo…' : 'Subir archivo PDF'}
-                <input type="file" accept=".pdf,image/*" hidden onChange={handleUploadFile} />
+            <form
+              onSubmit={handleSaveAnexo}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1.2fr 1.2fr auto',
+                gap: 8,
+                alignItems: 'end',
+                marginBottom: 12,
+                padding: 10,
+                borderRadius: 8,
+                background: '#f8fafc',
+                border: editingAnexo ? '1.5px solid #007DFC' : '1px solid #e2e8f0',
+              }}
+            >
+              <label className="form-field" style={{ margin: 0 }}>
+                <span>Tipo / Título del Soporte Documental *</span>
+                <input
+                  list="tipos-anexo-detail-list"
+                  value={tipoAnexo}
+                  onChange={e => setTipoAnexo(e.target.value)}
+                  placeholder="Ej. Manual de Usuario, Ficha Técnica, INVIMA, Factura..."
+                  required
+                />
+                <datalist id="tipos-anexo-detail-list">
+                  {tiposAnexoList.map(t => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
               </label>
-            </div>
+              <label className="form-field" style={{ margin: 0 }}>
+                <span>Archivo PDF {editingAnexo ? '(Opcional si solo editas el título)' : '*'}</span>
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf,image/*"
+                  onChange={e => setArchivoAnexo(e.target.files?.[0] ?? null)}
+                  style={{ padding: '5px 8px', fontSize: 12 }}
+                />
+              </label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {editingAnexo && (
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    onClick={() => {
+                      setEditingAnexo(null)
+                      setTipoAnexo('')
+                      setArchivoAnexo(null)
+                      setUrlAnexo('')
+                    }}
+                  >
+                    Cancelar
+                  </button>
+                )}
+                <button type="submit" className="button button-primary" disabled={uploading}>
+                  <Upload size={14} />{' '}
+                  {uploading ? 'Guardando…' : editingAnexo ? 'Actualizar Soporte' : 'Cargar Soporte PDF'}
+                </button>
+              </div>
+            </form>
             {anexos.length === 0 ? (
               <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>Sin anexos cargados aún.</p>
             ) : (
@@ -1382,9 +1800,9 @@ function EquipmentDetailDrawer({
                       justifyContent: 'space-between',
                       alignItems: 'center',
                       padding: '8px 12px',
-                      background: '#f8fafc',
+                      background: editingAnexo && text(editingAnexo, 'id') === text(a, 'id') ? '#EBFEFF' : '#f8fafc',
                       borderRadius: 6,
-                      border: '1px solid #e2e8f0',
+                      border: editingAnexo && text(editingAnexo, 'id') === text(a, 'id') ? '1px solid #007DFC' : '1px solid #e2e8f0',
                     }}
                   >
                     <div>
@@ -1393,7 +1811,7 @@ function EquipmentDetailDrawer({
                         ({dateLabel(text(a, 'creado_en').slice(0, 10))})
                       </span>
                     </div>
-                    <div style={{ display: 'flex', gap: 8 }}>
+                    <div style={{ display: 'flex', gap: 6 }}>
                       <a
                         href={text(a, 'soporte_url')}
                         target="_blank"
@@ -1401,13 +1819,27 @@ function EquipmentDetailDrawer({
                         className="button button-secondary"
                         style={{ minHeight: 28, padding: '3px 10px', fontSize: 12, textDecoration: 'none' }}
                       >
-                        <ExternalLink size={13} /> Abrir Soporte
+                        <ExternalLink size={13} /> Abrir PDF
                       </a>
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        style={{ minHeight: 28, padding: '3px 9px', fontSize: 12 }}
+                        onClick={() => {
+                          setEditingAnexo(a)
+                          setTipoAnexo(text(a, 'tipo_anexo'))
+                          setUrlAnexo(text(a, 'soporte_url'))
+                          setArchivoAnexo(null)
+                        }}
+                      >
+                        <Edit3 size={13} /> Editar
+                      </button>
                       <button
                         type="button"
                         className="button button-secondary"
                         style={{ minHeight: 28, padding: '3px 8px', color: '#b91c1c' }}
                         onClick={async () => {
+                          if (!window.confirm(`¿Eliminar el soporte "${text(a, 'tipo_anexo')}"?`)) return
                           await deleteRecord('inventarioAnexos', text(a, 'id'))
                           onRefresh()
                         }}
