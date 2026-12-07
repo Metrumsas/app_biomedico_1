@@ -117,6 +117,7 @@ export default function InventoryModule({
   onQuickCalibration: (equipo: DataRow) => void
 }) {
   const [selectedSede, setSelectedSede] = useState<string>('Todas')
+  const [selectedServicio, setSelectedServicio] = useState<string>('Todos')
   const [selectedRiesgo, setSelectedRiesgo] = useState<string>('Todos')
   const [selectedStatus, setSelectedStatus] = useState<string>('Todos')
   const [modalOpen, setModalOpen] = useState(false)
@@ -162,9 +163,40 @@ export default function InventoryModule({
     return acc
   }, {})
 
+  // Equipos pertenecientes a la sede seleccionada para construir el filtro interactivo de Servicios
+  const equiposInSelectedSede = allEquipos.filter(
+    eq => selectedSede === 'Todas' || text(eq, 'sede') === selectedSede,
+  )
+
+  const serviciosInInventario = Array.from(
+    new Set(
+      equiposInSelectedSede
+        .map(eq => normalizeGroupText(text(eq, 'servicio')))
+        .filter(Boolean),
+    ),
+  ).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }))
+
+  const servicioCounts = serviciosInInventario.reduce<Record<string, number>>((acc, srv) => {
+    acc[srv] = equiposInSelectedSede.filter(
+      e => normalizeGroupText(text(e, 'servicio')) === srv,
+    ).length
+    return acc
+  }, {})
+
+  const effectiveSelectedServicio =
+    selectedServicio !== 'Todos' && !serviciosInInventario.includes(selectedServicio)
+      ? 'Todos'
+      : selectedServicio
+
   const normalizedQuery = query.trim().toLowerCase()
   const filtered = allEquipos.filter(eq => {
     if (selectedSede !== 'Todas' && text(eq, 'sede') !== selectedSede) return false
+    if (
+      effectiveSelectedServicio !== 'Todos' &&
+      normalizeGroupText(text(eq, 'servicio')) !== effectiveSelectedServicio
+    ) {
+      return false
+    }
     if (selectedRiesgo !== 'Todos' && text(eq, 'nivel_riesgo') !== selectedRiesgo) return false
     if (selectedStatus !== 'Todos' && text(eq, 'status_inventario') !== selectedStatus) return false
     if (!normalizedQuery) return true
@@ -662,10 +694,17 @@ export default function InventoryModule({
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {/* Filtro interactivo por Sede */}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span style={{ fontSize: 12, fontWeight: 700, color: '#0A2540', minWidth: 58 }}>
+            Sede:
+          </span>
           <button
             type="button"
-            onClick={() => setSelectedSede('Todas')}
+            onClick={() => {
+              setSelectedSede('Todas')
+              setSelectedServicio('Todos')
+            }}
             style={{
               padding: '7px 13px',
               borderRadius: 8,
@@ -683,7 +722,10 @@ export default function InventoryModule({
             <button
               key={sede}
               type="button"
-              onClick={() => setSelectedSede(sede)}
+              onClick={() => {
+                setSelectedSede(sede)
+                setSelectedServicio('Todos')
+              }}
               style={{
                 padding: '7px 13px',
                 borderRadius: 8,
@@ -700,10 +742,66 @@ export default function InventoryModule({
           ))}
         </div>
 
+        {/* Filtro interactivo por Servicio / Área (alimentado dinámicamente por el inventario) */}
+        {serviciosInInventario.length > 0 && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: '#0A2540', minWidth: 58 }}>
+              Servicio:
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedServicio('Todos')}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 8,
+                border: effectiveSelectedServicio === 'Todos' ? '1px solid #1089FE' : '1px solid #e2e8f0',
+                background: effectiveSelectedServicio === 'Todos' ? '#EBFEFF' : '#fff',
+                color: effectiveSelectedServicio === 'Todos' ? '#007DFC' : '#334155',
+                fontWeight: 600,
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              Todos los servicios ({equiposInSelectedSede.length})
+            </button>
+            {serviciosInInventario.map(srv => (
+              <button
+                key={srv}
+                type="button"
+                onClick={() => setSelectedServicio(srv)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  border: effectiveSelectedServicio === srv ? '1px solid #1089FE' : '1px solid #e2e8f0',
+                  background: effectiveSelectedServicio === srv ? '#EBFEFF' : '#fff',
+                  color: effectiveSelectedServicio === srv ? '#007DFC' : '#334155',
+                  fontWeight: 600,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                {srv} <span style={{ opacity: 0.7 }}>({servicioCounts[srv] ?? 0})</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 12, marginTop: 12, flexWrap: 'wrap', alignItems: 'center' }}>
           <span style={{ fontSize: 12, color: '#64748b', display: 'flex', alignItems: 'center', gap: 5 }}>
             <Filter size={13} /> Filtros rápidos:
           </span>
+          <select
+            value={effectiveSelectedServicio}
+            onChange={e => setSelectedServicio(e.target.value)}
+            style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12.5, background: '#fff' }}
+          >
+            <option value="Todos">Servicio / Área: Todos ({equiposInSelectedSede.length})</option>
+            {serviciosInInventario.map(srv => (
+              <option key={srv} value={srv}>
+                {srv} ({servicioCounts[srv] ?? 0})
+              </option>
+            ))}
+          </select>
           <select
             value={selectedRiesgo}
             onChange={e => setSelectedRiesgo(e.target.value)}
