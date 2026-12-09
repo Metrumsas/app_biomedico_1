@@ -25,26 +25,36 @@ export function calcularPuntoMetrologico(
   mep: number,
   divisionEscala = 0.1,
 ): PuntoCalibracionMedido {
+  const nom = Number(nominal) || 0
   const valores = [Number(toma1) || 0, Number(toma2) || 0, Number(toma3) || 0]
   const suma = Number((valores[0] + valores[1] + valores[2]).toFixed(4))
   const promedio = Number((suma / 3).toFixed(2))
-  const error = Number(Math.abs(promedio - nominal).toFixed(2))
 
-  // Desviación estándar muestral (o poblacional de las 3 lecturas según estándar AppSheet)
+  // Error = Promedio de las variaciones absolutas de cada toma respecto al valor nominal
+  // (|T1 - N| + |T2 - N| + |T3 - N|) / 3, evitando que desviaciones positivas y negativas se anulen entre sí.
+  const sumaVariacionesAbs =
+    Math.abs(valores[0] - nom) +
+    Math.abs(valores[1] - nom) +
+    Math.abs(valores[2] - nom)
+  const errorExacto = sumaVariacionesAbs / 3
+  const error = Number(errorExacto.toFixed(2))
+
+  // Desviación estándar muestral (n - 1 = 2) de las 3 lecturas
   const mediaExacta = suma / 3
-  const varianza =
-    valores.reduce((acc, val) => acc + Math.pow(val - mediaExacta, 2), 0) / 3
-  const desviacion = Number(Math.sqrt(varianza).toFixed(2))
+  const varianzaMuestral =
+    valores.reduce((acc, val) => acc + Math.pow(val - mediaExacta, 2), 0) / 2
+  const desviacion = Number(Math.sqrt(varianzaMuestral).toFixed(2))
 
   // Incertidumbre combinada estimada: raíz((s/sqrt(3))^2 + (resolución/(2*sqrt(3)))^2) * k(2)
   const uTipoA = desviacion / Math.sqrt(3)
   const uResolucion = (Number(divisionEscala) || 0.1) / (2 * Math.sqrt(3))
   const incertidumbre = Number((2 * Math.sqrt(uTipoA * uTipoA + uResolucion * uResolucion)).toFixed(2))
 
-  const aprobado = error <= Number(mep)
+  // Comparación contra el Error Máximo Permitido (MEP)
+  const aprobado = error <= Number(mep) + 1e-9
 
   return {
-    nominal: Number(nominal),
+    nominal: nom,
     toma1: valores[0],
     toma2: valores[1],
     toma3: valores[2],
