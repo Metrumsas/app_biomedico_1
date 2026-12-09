@@ -9,16 +9,12 @@ import {
 } from 'lucide-react'
 import {
   ESTADOS_FUNCIONAMIENTO,
-  FRECUENCIAS_MANTENIMIENTO,
   TIPOS_MANTENIMIENTO,
 } from './lib/catalogs'
 import {
   dateLabel,
   deleteRecord,
-  extractLocalizacionesList,
   extractSedesList,
-  extractServiciosList,
-  normalizeGroupText,
   saveRecord,
   text,
 } from './lib/dashboard-data'
@@ -63,6 +59,8 @@ export default function MaintenanceModule({
   const [localizacion, setLocalizacion] = useState('')
   const [frecuencia, setFrecuencia] = useState('')
   const [cronogramaMeses, setCronogramaMeses] = useState('')
+  const [proximoActualInventario, setProximoActualInventario] = useState('')
+  const [tipoMantenimientoForm, setTipoMantenimientoForm] = useState('')
   const [fechaEjecucion, setFechaEjecucion] = useState('')
   const [proximoMantenimiento, setProximoMantenimiento] = useState('')
   const [rutina, setRutina] = useState('')
@@ -70,10 +68,40 @@ export default function MaintenanceModule({
   const [firmaRecibe, setFirmaRecibe] = useState('')
 
   const sedesList = extractSedesList(data)
-  const serviciosList = extractServiciosList(data, sede)
-  const localizacionesList = extractLocalizacionesList(data, sede, servicio)
 
   const protocolos = data.protocolosPreventivos.rows
+
+  function resolverProximoMantenimiento(
+    tipoMant: string,
+    fechaEj: string,
+    freq: string,
+    proximoPrevio: string,
+  ): string {
+    if (!tipoMant) return proximoPrevio || ''
+    if (tipoMant === 'Preventivo') {
+      if (!fechaEj || !freq || freq === 'No aplica') return ''
+      return calcularProximoMantenimiento(fechaEj, freq)
+    }
+    // Si es Correctivo, Diagnóstico o Instalación, conserva el próximo mantenimiento actual del equipo
+    return proximoPrevio || ''
+  }
+
+  function clearEquipoFields() {
+    setEquipoId('')
+    setCodigoInterno('')
+    setCodigoInventario('')
+    setEquipoNombre('')
+    setMarca('')
+    setModelo('')
+    setSerie('')
+    setSede('')
+    setServicio('')
+    setLocalizacion('')
+    setFrecuencia('')
+    setCronogramaMeses('')
+    setProximoActualInventario('')
+    setProximoMantenimiento('')
+  }
 
   function fillFromEquipo(eq: DataRow) {
     setEquipoId(text(eq, 'id'))
@@ -88,11 +116,13 @@ export default function MaintenanceModule({
     setServicio(text(eq, 'servicio'))
     setLocalizacion(text(eq, 'localizacion'))
     const freq = text(eq, 'frecuencia_mantenimiento')
+    const proxPrevio = text(eq, 'proximo_mantenimiento')
     setFrecuencia(freq)
     setCronogramaMeses(text(eq, 'meses_mantenimiento'))
-    if (fechaEjecucion && freq) {
-      setProximoMantenimiento(calcularProximoMantenimiento(fechaEjecucion, freq))
-    }
+    setProximoActualInventario(proxPrevio)
+    setProximoMantenimiento(
+      resolverProximoMantenimiento(tipoMantenimientoForm, fechaEjecucion, freq, proxPrevio),
+    )
 
     // Buscar protocolo coincidente por nombre de equipo
     const matchProt = protocolos.find(
@@ -146,15 +176,32 @@ export default function MaintenanceModule({
     setBusy(true)
     setError('')
     try {
+      if (!equipoId) {
+        throw new Error('Selecciona el equipo biomédico desde el listado del Inventario.')
+      }
       const numeroReporte =
         String(form.get('numero_reporte') ?? '').trim() ||
         Math.random().toString(16).slice(2, 10)
-      const estadoFinal = String(form.get('estado_final_equipo') ?? 'Normal funcionamiento').trim()
+      const tipoMant = (tipoMantenimientoForm || String(form.get('tipo_mantenimiento') ?? '')).trim()
+      if (!tipoMant) {
+        throw new Error('Selecciona el Tipo de Mantenimiento.')
+      }
+      const estadoFinal = String(form.get('estado_final_equipo') ?? '').trim()
+      if (!estadoFinal) {
+        throw new Error('Selecciona el Estado Final del Equipo.')
+      }
+
+      const proximoFinal = resolverProximoMantenimiento(
+        tipoMant,
+        fechaEjecucion,
+        frecuencia,
+        proximoActualInventario,
+      )
 
       const payload: DataRow = {
         numero_reporte: numeroReporte,
         fecha_ejecucion: fechaEjecucion,
-        tipo_mantenimiento: String(form.get('tipo_mantenimiento') ?? 'Preventivo').trim(),
+        tipo_mantenimiento: tipoMant,
         inventario_id: equipoId || null,
         codigo_interno: codigoInterno.trim() || 'SIN-COD',
         codigo_inventario: codigoInventario.trim() || 'EB-S/N',
@@ -172,7 +219,7 @@ export default function MaintenanceModule({
         repuestos_suministrados: String(form.get('repuestos_suministrados') ?? '').trim(),
         observaciones: String(form.get('observaciones') ?? '').trim(),
         estado_final_equipo: estadoFinal,
-        proximo_mantenimiento: proximoMantenimiento || null,
+        proximo_mantenimiento: proximoFinal || null,
         frecuencia,
         cronograma_mantenimiento: cronogramaMeses,
         capacitacion_usuario: String(form.get('capacitacion_usuario') ?? 'No').trim(),
@@ -186,18 +233,26 @@ export default function MaintenanceModule({
 
       const saved = await saveRecord('reportesMantenimiento', payload)
 
-      // Actualizar automáticamente el equipo en Inventario con la fecha de último y próximo mantenimiento y su estado
+      // Actualizar automáticamente en Inventario: ultimo_mantenimiento, proximo_mantenimiento (solo cambia si es Preventivo) y estado_funcionamiento
       if (equipoId) {
         const eqOriginal = data.inventario.rows.find(x => text(x, 'id') === equipoId)
         if (eqOriginal) {
+          const proximoInventarioActualizado =
+            tipoMant === 'Preventivo'
+              ? proximoFinal || text(eqOriginal, 'proximo_mantenimiento') || null
+              : text(eqOriginal, 'proximo_mantenimiento') || null
+
+          const today = new Date().toISOString().slice(0, 10)
+          const isOverdue = Boolean(proximoInventarioActualizado && proximoInventarioActualizado < today)
+
           await saveRecord(
             'inventario',
             {
               ultimo_mantenimiento: fechaEjecucion,
-              proximo_mantenimiento: proximoMantenimiento || text(eqOriginal, 'proximo_mantenimiento'),
+              proximo_mantenimiento: proximoInventarioActualizado,
               estado_funcionamiento: estadoFinal,
               status_inventario:
-                estadoFinal === 'Normal funcionamiento' ? 'Green' : 'Red',
+                estadoFinal === 'Normal funcionamiento' && !isOverdue ? 'Green' : 'Red',
             },
             equipoId,
           )
@@ -206,7 +261,7 @@ export default function MaintenanceModule({
 
       setModalOpen(false)
       onRefresh()
-      generarReporteMantenimientoPdf(saved)
+      void generarReporteMantenimientoPdf(saved)
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -464,14 +519,15 @@ export default function MaintenanceModule({
               {/* Selector de equipo desde Inventario */}
               <div style={{ padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 14 }}>
                 <label className="form-field" style={{ margin: 0 }}>
-                  <span>Seleccionar Equipo del Inventario Biomédico (Autocompleta datos y protocolo)</span>
+                  <span>Seleccionar Equipo del Inventario Biomédico * (Los datos del equipo se cargan en modo solo lectura)</span>
                   <select
                     value={equipoId}
                     onChange={e => {
                       const found = data.inventario.rows.find(x => text(x, 'id') === e.target.value)
                       if (found) fillFromEquipo(found)
-                      else setEquipoId('')
+                      else clearEquipoFields()
                     }}
+                    required
                   >
                     <option value="">-- Seleccionar equipo registrado ({data.inventario.rows.length} disponibles) --</option>
                     {data.inventario.rows.map(eq => (
@@ -498,15 +554,39 @@ export default function MaintenanceModule({
                     type="date"
                     value={fechaEjecucion}
                     onChange={e => {
-                      setFechaEjecucion(e.target.value)
-                      setProximoMantenimiento(calcularProximoMantenimiento(e.target.value, frecuencia))
+                      const newFecha = e.target.value
+                      setFechaEjecucion(newFecha)
+                      setProximoMantenimiento(
+                        resolverProximoMantenimiento(
+                          tipoMantenimientoForm,
+                          newFecha,
+                          frecuencia,
+                          proximoActualInventario,
+                        ),
+                      )
                     }}
                     required
                   />
                 </label>
                 <label className="form-field">
                   <span>Tipo de Mantenimiento *</span>
-                  <select name="tipo_mantenimiento" defaultValue="" required>
+                  <select
+                    name="tipo_mantenimiento"
+                    value={tipoMantenimientoForm}
+                    onChange={e => {
+                      const newTipo = e.target.value
+                      setTipoMantenimientoForm(newTipo)
+                      setProximoMantenimiento(
+                        resolverProximoMantenimiento(
+                          newTipo,
+                          fechaEjecucion,
+                          frecuencia,
+                          proximoActualInventario,
+                        ),
+                      )
+                    }}
+                    required
+                  >
                     <option value="">-- Seleccionar --</option>
                     {TIPOS_MANTENIMIENTO.map(t => (
                       <option key={t} value={t}>
@@ -516,72 +596,85 @@ export default function MaintenanceModule({
                   </select>
                 </label>
                 <label className="form-field">
-                  <span>Código Interno *</span>
-                  <input value={codigoInterno} onChange={e => setCodigoInterno(e.target.value)} required />
+                  <span>Código Interno (Inventario)</span>
+                  <input
+                    value={codigoInterno}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', fontWeight: 700, cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
-                  <span>Código Inventario (EB-#) *</span>
-                  <input value={codigoInventario} onChange={e => setCodigoInventario(e.target.value)} required />
+                  <span>Código Inventario (EB-#)</span>
+                  <input
+                    value={codigoInventario}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
-                  <span>Nombre del Equipo *</span>
-                  <input value={equipoNombre} onChange={e => setEquipoNombre(e.target.value)} required />
+                  <span>Nombre del Equipo</span>
+                  <input
+                    value={equipoNombre}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#0A2540', fontWeight: 700, cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
                   <span>Marca</span>
-                  <input value={marca} onChange={e => setMarca(e.target.value)} />
+                  <input
+                    value={marca}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
                   <span>Modelo</span>
-                  <input value={modelo} onChange={e => setModelo(e.target.value)} />
+                  <input
+                    value={modelo}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
                   <span>Serie</span>
-                  <input value={serie} onChange={e => setSerie(e.target.value)} />
+                  <input
+                    value={serie}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
-                  <span>Sede *</span>
+                  <span>Sede</span>
                   <input
-                    list="sedes-mant-list"
                     value={sede}
-                    onChange={e => setSede(e.target.value)}
-                    placeholder="Escribe o selecciona la sede..."
-                    required
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
                   />
-                  <datalist id="sedes-mant-list">
-                    {sedesList.map(s => (
-                      <option key={s} value={s} />
-                    ))}
-                  </datalist>
                 </label>
                 <label className="form-field">
-                  <span>Servicio *</span>
+                  <span>Servicio</span>
                   <input
-                    list="servicios-mant-list"
                     value={servicio}
-                    onChange={e => setServicio(normalizeGroupText(e.target.value))}
-                    placeholder="Escribe o selecciona el servicio..."
-                    required
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
                   />
-                  <datalist id="servicios-mant-list">
-                    {serviciosList.map(srv => (
-                      <option key={srv} value={srv} />
-                    ))}
-                  </datalist>
                 </label>
                 <label className="form-field">
                   <span>Localización</span>
                   <input
-                    list="localizaciones-mant-list"
                     value={localizacion}
-                    onChange={e => setLocalizacion(normalizeGroupText(e.target.value))}
-                    placeholder="Escribe o selecciona localización..."
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
                   />
-                  <datalist id="localizaciones-mant-list">
-                    {localizacionesList.map(loc => (
-                      <option key={loc} value={loc} />
-                    ))}
-                  </datalist>
                 </label>
               </div>
 
@@ -636,29 +729,31 @@ export default function MaintenanceModule({
                   </select>
                 </label>
                 <label className="form-field">
-                  <span>Frecuencia Mantenimiento *</span>
-                  <select
-                    value={frecuencia}
-                    onChange={e => {
-                      setFrecuencia(e.target.value)
-                      setProximoMantenimiento(calcularProximoMantenimiento(fechaEjecucion, e.target.value))
-                    }}
-                    required
-                  >
-                    <option value="">-- Seleccionar --</option>
-                    {FRECUENCIAS_MANTENIMIENTO.map(f => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))}
-                  </select>
+                  <span>Frecuencia Mantenimiento (Inventario)</span>
+                  <input
+                    value={frecuencia ? `${frecuencia}${cronogramaMeses ? ` (${cronogramaMeses})` : ''}` : ''}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#0A2540', fontWeight: 700, cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
-                  <span>Próximo Mantenimiento</span>
+                  <span>Próximo Mantenimiento (Automático)</span>
                   <input
-                    type="date"
-                    value={proximoMantenimiento}
-                    onChange={e => setProximoMantenimiento(e.target.value)}
+                    value={
+                      proximoMantenimiento
+                        ? dateLabel(proximoMantenimiento)
+                        : tipoMantenimientoForm && tipoMantenimientoForm !== 'Preventivo'
+                          ? 'Se conserva programación actual'
+                          : 'Se calcula al elegir Fecha y Preventivo'
+                    }
+                    readOnly
+                    style={{
+                      background: tipoMantenimientoForm === 'Preventivo' && proximoMantenimiento ? '#EBFEFF' : '#F1F5F9',
+                      color: tipoMantenimientoForm === 'Preventivo' && proximoMantenimiento ? '#007DFC' : '#475569',
+                      fontWeight: 700,
+                      cursor: 'not-allowed',
+                    }}
                   />
                 </label>
                 <label className="form-field">
