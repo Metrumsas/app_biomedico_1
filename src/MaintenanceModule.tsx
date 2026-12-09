@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  AlertTriangle,
   Camera,
   Download,
   FileText,
@@ -78,6 +79,10 @@ export default function MaintenanceModule({
   const [cronogramaMeses, setCronogramaMeses] = useState('')
   const [proximoActualInventario, setProximoActualInventario] = useState('')
   const [tipoMantenimientoForm, setTipoMantenimientoForm] = useState('')
+  const [estadoFinalForm, setEstadoFinalForm] = useState('')
+  const [instalacionRepuestosForm, setInstalacionRepuestosForm] = useState('No')
+  const [repuestosSuministradosForm, setRepuestosSuministradosForm] = useState('')
+  const [observacionesForm, setObservacionesForm] = useState('')
   const [fechaEjecucion, setFechaEjecucion] = useState('')
   const [proximoMantenimiento, setProximoMantenimiento] = useState('')
   const [rutina, setRutina] = useState('')
@@ -175,6 +180,11 @@ export default function MaintenanceModule({
 
   useEffect(() => {
     if (preselectedEquipo) {
+      setTipoMantenimientoForm('')
+      setEstadoFinalForm('')
+      setInstalacionRepuestosForm('No')
+      setRepuestosSuministradosForm('')
+      setObservacionesForm('')
       setPhotoSlots(EMPTY_PHOTO_SLOTS())
       setError('')
       fillFromEquipo(preselectedEquipo)
@@ -224,9 +234,27 @@ export default function MaintenanceModule({
       if (!tipoMant) {
         throw new Error('Selecciona el Tipo de Mantenimiento.')
       }
-      const estadoFinal = String(form.get('estado_final_equipo') ?? '').trim()
+      const estadoFinal = (estadoFinalForm || String(form.get('estado_final_equipo') ?? '')).trim()
       if (!estadoFinal) {
         throw new Error('Selecciona el Estado Final del Equipo.')
+      }
+
+      const requiereJustificacionEstado = estadoFinal !== 'Normal funcionamiento'
+      const observacionesClean = (observacionesForm || String(form.get('observaciones') ?? '')).trim()
+      if (requiereJustificacionEstado && observacionesClean.length < 5) {
+        throw new Error(
+          `El estado seleccionado es "${estadoFinal}". Es obligatorio justificar este estado en el campo de Observaciones y Recomendaciones.`,
+        )
+      }
+
+      const instalaRep = (instalacionRepuestosForm || String(form.get('instalacion_repuestos') ?? 'No')).trim()
+      const repuestosClean =
+        instalaRep === 'Si'
+          ? (repuestosSuministradosForm || String(form.get('repuestos_suministrados') ?? '')).trim()
+          : ''
+
+      if (instalaRep === 'Si' && !repuestosClean) {
+        throw new Error('Indicaste que Sí hubo Instalación de Repuestos. Es obligatorio describir los Repuestos Suministrados.')
       }
 
       const activePhotos = photoSlots.filter(s => Boolean(s.previewUrl || s.file))
@@ -277,9 +305,9 @@ export default function MaintenanceModule({
         diagnostico_fallas: String(form.get('diagnostico_fallas') ?? 'No registra').trim(),
         rutina_mantenimiento: rutina.trim(),
         otras_actividades: String(form.get('otras_actividades') ?? '').trim(),
-        instalacion_repuestos: String(form.get('instalacion_repuestos') ?? 'No').trim(),
-        repuestos_suministrados: String(form.get('repuestos_suministrados') ?? '').trim(),
-        observaciones: String(form.get('observaciones') ?? '').trim(),
+        instalacion_repuestos: instalaRep,
+        repuestos_suministrados: repuestosClean,
+        observaciones: observacionesClean,
         estado_final_equipo: estadoFinal,
         proximo_mantenimiento: proximoFinal || null,
         frecuencia,
@@ -404,6 +432,10 @@ export default function MaintenanceModule({
               onClick={() => {
                 clearEquipoFields()
                 setTipoMantenimientoForm('')
+                setEstadoFinalForm('')
+                setInstalacionRepuestosForm('No')
+                setRepuestosSuministradosForm('')
+                setObservacionesForm('')
                 setFechaEjecucion('')
                 setRutina('')
                 setPhotoSlots(EMPTY_PHOTO_SLOTS())
@@ -787,7 +819,12 @@ export default function MaintenanceModule({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginTop: 10 }}>
                 <label className="form-field">
                   <span>Estado Final del Equipo *</span>
-                  <select name="estado_final_equipo" defaultValue="" required>
+                  <select
+                    name="estado_final_equipo"
+                    value={estadoFinalForm}
+                    onChange={e => setEstadoFinalForm(e.target.value)}
+                    required
+                  >
                     <option value="">-- Seleccionar --</option>
                     {ESTADOS_FUNCIONAMIENTO.map(ef => (
                       <option key={ef} value={ef}>
@@ -825,15 +862,42 @@ export default function MaintenanceModule({
                   />
                 </label>
                 <label className="form-field">
-                  <span>Instalación de Repuestos</span>
-                  <select name="instalacion_repuestos" defaultValue="No">
+                  <span>Instalación de Repuestos *</span>
+                  <select
+                    name="instalacion_repuestos"
+                    value={instalacionRepuestosForm}
+                    onChange={e => {
+                      setInstalacionRepuestosForm(e.target.value)
+                      if (e.target.value !== 'Si') {
+                        setRepuestosSuministradosForm('')
+                      }
+                    }}
+                  >
                     <option value="No">No</option>
                     <option value="Si">Sí</option>
                   </select>
                 </label>
                 <label className="form-field">
-                  <span>Repuestos Suministrados</span>
-                  <input name="repuestos_suministrados" placeholder="Opcional" />
+                  <span>
+                    Repuestos Suministrados {instalacionRepuestosForm === 'Si' ? '(Descripción obligatoria) *' : ''}
+                  </span>
+                  <input
+                    name="repuestos_suministrados"
+                    value={repuestosSuministradosForm}
+                    onChange={e => setRepuestosSuministradosForm(e.target.value)}
+                    readOnly={instalacionRepuestosForm !== 'Si'}
+                    required={instalacionRepuestosForm === 'Si'}
+                    placeholder={
+                      instalacionRepuestosForm === 'Si'
+                        ? 'Describe los repuestos instalados (Ej. Baterías AA, Fusible, Brazalete...)'
+                        : 'No aplica (sin instalación de repuestos)'
+                    }
+                    style={
+                      instalacionRepuestosForm === 'Si'
+                        ? { borderColor: '#007DFC', background: '#FFFFFF' }
+                        : { background: '#F1F5F9', color: '#64748B', cursor: 'not-allowed' }
+                    }
+                  />
                 </label>
                 <label className="form-field">
                   <span>Capacitación al Usuario Final</span>
@@ -844,9 +908,57 @@ export default function MaintenanceModule({
                 </label>
               </div>
 
+              {/* Nota orientativa automática cuando el Estado Final es diferente a "Normal funcionamiento" */}
+              {estadoFinalForm && estadoFinalForm !== 'Normal funcionamiento' && (
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: '10px 14px',
+                    borderRadius: 10,
+                    background: '#FFFBEB',
+                    border: '1px solid #F59E0B',
+                    color: '#92400E',
+                    fontSize: 12.5,
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 10,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <AlertTriangle size={18} color="#D97706" style={{ flexShrink: 0, marginTop: 1 }} />
+                  <div>
+                    <strong>Justificación técnica obligatoria por estado «{estadoFinalForm}»:</strong>
+                    <div style={{ marginTop: 2 }}>
+                      Has seleccionado un estado diferente a <strong>Normal funcionamiento</strong>. Debes justificar detalladamente en el campo de <strong>Observaciones y Recomendaciones</strong> el motivo de este estado, el diagnóstico pendiente, repuestos requeridos o la restricción de uso para el servicio clínico.
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <label className="form-field" style={{ marginTop: 10 }}>
-                <span>Observaciones y Recomendaciones</span>
-                <textarea name="observaciones" rows={2} placeholder="Equipo queda operativo en condiciones normales..." />
+                <span>
+                  Observaciones y Recomendaciones{' '}
+                  {estadoFinalForm && estadoFinalForm !== 'Normal funcionamiento'
+                    ? `(Justificación obligatoria por estado: ${estadoFinalForm}) *`
+                    : ''}
+                </span>
+                <textarea
+                  name="observaciones"
+                  rows={3}
+                  value={observacionesForm}
+                  onChange={e => setObservacionesForm(e.target.value)}
+                  required={Boolean(estadoFinalForm && estadoFinalForm !== 'Normal funcionamiento')}
+                  placeholder={
+                    estadoFinalForm && estadoFinalForm !== 'Normal funcionamiento'
+                      ? `Justifica técnicamente por qué el equipo queda en estado "${estadoFinalForm}"...`
+                      : 'Equipo queda operativo en condiciones normales...'
+                  }
+                  style={
+                    estadoFinalForm && estadoFinalForm !== 'Normal funcionamiento'
+                      ? { borderColor: '#F59E0B', background: '#FFFDF5' }
+                      : undefined
+                  }
+                />
               </label>
 
               {/* SECCIÓN DE REGISTRO FOTOGRÁFICO DE LA INTERVENCIÓN (4 ESPACIOS, MÍNIMO 1 FOTO OBLIGATORIA) */}
