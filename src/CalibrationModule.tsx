@@ -642,28 +642,46 @@ export default function CalibrationModule({
 
               {/* Instrumento de Medición / Patrón */}
               <div style={{ marginTop: 12, padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
                   <strong style={{ fontSize: 13 }}>Instrumento de Medición (Patrón de Trazabilidad)</strong>
                   {patrones.length > 0 && (
                     <select
                       value={trazabilidadId}
                       onChange={e => {
-                        setTrazabilidadId(e.target.value)
-                        const p = patrones.find(x => text(x, 'id') === e.target.value)
+                        const selectedId = e.target.value
+                        setTrazabilidadId(selectedId)
+                        const p = patrones.find(x => text(x, 'id') === selectedId)
                         if (p) {
+                          const pName = text(p, 'patron').trim().toUpperCase()
+                          const certs = data.trazabilidadesCertificados.rows
+                            .filter(
+                              c =>
+                                text(c, 'trazabilidad_id') === selectedId ||
+                                (pName && text(c, 'patron').trim().toUpperCase() === pName),
+                            )
+                            .sort((a, b) =>
+                              (text(b, 'fecha_calibracion') || text(b, 'creado_en')).localeCompare(
+                                text(a, 'fecha_calibracion') || text(a, 'creado_en'),
+                              ),
+                            )
+                          const latestCert = certs[0]
                           setPatronNombre(text(p, 'patron'))
                           setPatronMarca(text(p, 'marca'))
                           setPatronSerie(text(p, 'serie'))
-                          setPatronCertificado(text(p, 'numero_certificado'))
-                          setPatronFechaCal(text(p, 'fecha_calibracion'))
+                          setPatronCertificado(
+                            latestCert ? text(latestCert, 'numero_certificado') : text(p, 'numero_certificado'),
+                          )
+                          setPatronFechaCal(
+                            latestCert ? text(latestCert, 'fecha_calibracion') : text(p, 'fecha_calibracion'),
+                          )
                         }
                       }}
-                      style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12 }}
+                      style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12.5, background: '#fff' }}
                     >
-                      <option value="">-- Cargar desde Trazabilidades --</option>
+                      <option value="">-- Seleccionar instrumento patrón de Trazabilidades --</option>
                       {patrones.map(p => (
                         <option key={text(p, 'id')} value={text(p, 'id')}>
-                          {text(p, 'patron')} ({text(p, 'variable')}) — Cert: {text(p, 'numero_certificado')}
+                          {text(p, 'patron')} ({text(p, 'variable')}) — Cert. Vigente: {text(p, 'numero_certificado') || 'S/N'}
                         </option>
                       ))}
                     </select>

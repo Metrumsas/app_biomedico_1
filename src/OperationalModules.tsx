@@ -697,7 +697,26 @@ export function SparePartsModule({
   )
 }
 
-// 3. Trazabilidades (Equipos Patrón y Certificados)
+// 3. Trazabilidades (Equipos Patrón e Historial de Certificados de Calibración en PDF)
+type DraftPatronCertificado = {
+  tempId: string
+  existingId?: string
+  numero_certificado: string
+  fecha_calibracion: string
+  proxima_calibracion: string
+  certificado_url: string
+  file?: File | null
+  fileName?: string
+}
+
+function addOneYearIso(dateStr: string): string {
+  if (!dateStr || dateStr.length < 10) return ''
+  const d = new Date(`${dateStr.slice(0, 10)}T12:00:00Z`)
+  if (Number.isNaN(d.getTime())) return ''
+  d.setUTCFullYear(d.getUTCFullYear() + 1)
+  return d.toISOString().slice(0, 10)
+}
+
 export function TraceabilityModule({
   data,
   query,
@@ -708,46 +727,332 @@ export function TraceabilityModule({
   onRefresh: () => void
 }) {
   const [modalOpen, setModalOpen] = useState(false)
+  const [editingPatron, setEditingPatron] = useState<DataRow | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  // Estado para los certificados de calibración del instrumento patrón
+  const [draftCerts, setDraftCerts] = useState<DraftPatronCertificado[]>([])
+  const [deletedCertIds, setDeletedCertIds] = useState<string[]>([])
+  const [editingCertTempId, setEditingCertTempId] = useState<string | null>(null)
+  const [certNumeroInput, setCertNumeroInput] = useState('')
+  const [certFechaEmisionInput, setCertFechaEmisionInput] = useState('')
+  const [certFechaVencimientoInput, setCertFechaVencimientoInput] = useState('')
+  const [certFileInput, setCertFileInput] = useState<File | null>(null)
+  const [certInputError, setCertInputError] = useState('')
+
+  const today = new Date().toISOString().slice(0, 10)
+
   const rows = data.trazabilidades.rows.filter(t => {
     if (!query.trim()) return true
     const q = query.trim().toLowerCase()
-    return [text(t, 'patron'), text(t, 'variable'), text(t, 'marca'), text(t, 'numero_certificado')].some(v =>
-      v.toLowerCase().includes(q),
-    )
+    return [
+      text(t, 'patron'),
+      text(t, 'variable'),
+      text(t, 'marca'),
+      text(t, 'modelo'),
+      text(t, 'serie'),
+      text(t, 'numero_certificado'),
+    ].some(v => v.toLowerCase().includes(q))
   })
+
+  function getCertsForPatron(patronRow: DataRow): DataRow[] {
+    const pId = text(patronRow, 'id')
+    const pName = text(patronRow, 'patron').trim().toUpperCase()
+    return data.trazabilidadesCertificados.rows
+      .filter(
+        c =>
+          text(c, 'trazabilidad_id') === pId ||
+          (pName && text(c, 'patron').trim().toUpperCase() === pName),
+      )
+      .sort((a, b) =>
+        (text(b, 'fecha_calibracion') || text(b, 'creado_en')).localeCompare(
+          text(a, 'fecha_calibracion') || text(a, 'creado_en'),
+        ),
+      )
+  }
+
+  function openNewPatron() {
+    setEditingPatron(null)
+    setDraftCerts([])
+    setDeletedCertIds([])
+    setEditingCertTempId(null)
+    setCertNumeroInput('')
+    setCertFechaEmisionInput('')
+    setCertFechaVencimientoInput('')
+    setCertFileInput(null)
+    setCertInputError('')
+    setError('')
+    setModalOpen(true)
+  }
+
+  function openEditPatron(patronRow: DataRow) {
+    const existingCerts: DraftPatronCertificado[] = getCertsForPatron(patronRow).map(c => ({
+      tempId: text(c, 'id') || `cert-${Math.random().toString(36).slice(2, 8)}`,
+      existingId: text(c, 'id') || undefined,
+      numero_certificado: text(c, 'numero_certificado'),
+      fecha_calibracion: text(c, 'fecha_calibracion'),
+      proxima_calibracion: text(c, 'proxima_calibracion'),
+      certificado_url: text(c, 'certificado_url'),
+    }))
+
+    // Si el patrón tenía un certificado guardado solo en la fila maestra y aún no en la tabla hija, lo mostramos también
+    if (existingCerts.length === 0 && text(patronRow, 'numero_certificado')) {
+      existingCerts.push({
+        tempId: `legacy-${text(patronRow, 'id')}`,
+        existingId: undefined,
+        numero_certificado: text(patronRow, 'numero_certificado'),
+        fecha_calibracion: text(patronRow, 'fecha_calibracion'),
+        proxima_calibracion: text(patronRow, 'proxima_calibracion'),
+        certificado_url: text(patronRow, 'certificado_url'),
+      })
+    }
+
+    setEditingPatron(patronRow)
+    setDraftCerts(existingCerts)
+    setDeletedCertIds([])
+    setEditingCertTempId(null)
+    setCertNumeroInput('')
+    setCertFechaEmisionInput('')
+    setCertFechaVencimientoInput('')
+    setCertFileInput(null)
+    setCertInputError('')
+    setError('')
+    setModalOpen(true)
+  }
+
+  function handleSaveDraftCert() {
+    setCertInputError('')
+    const num = certNumeroInput.trim()
+    const fEmision = certFechaEmisionInput.trim()
+    const fVenc = certFechaVencimientoInput.trim()
+
+    if (!num) {
+      setCertInputError('Ingresa el N.º de Certificado ONAC / Laboratorio.')
+      return
+    }
+    if (!fEmision) {
+      setCertInputError('Selecciona la Fecha de Emisión del certificado.')
+      return
+    }
+    if (!fVenc) {
+      setCertInputError('Verifica o selecciona la Fecha de Vencimiento del certificado.')
+      return
+    }
+
+    if (editingCertTempId) {
+      const target = draftCerts.find(c => c.tempId === editingCertTempId)
+      if (!target) return
+      if (!certFileInput && !target.certificado_url && !target.file) {
+        setCertInputError('Adjunta el archivo PDF del certificado.')
+        return
+      }
+      setDraftCerts(prev =>
+        prev.map(item =>
+          item.tempId === editingCertTempId
+            ? {
+                ...item,
+                numero_certificado: num,
+                fecha_calibracion: fEmision,
+                proxima_calibracion: fVenc,
+                file: certFileInput ?? item.file ?? null,
+                fileName: certFileInput ? certFileInput.name : item.fileName,
+              }
+            : item,
+        ),
+      )
+      setEditingCertTempId(null)
+      setCertNumeroInput('')
+      setCertFechaEmisionInput('')
+      setCertFechaVencimientoInput('')
+      setCertFileInput(null)
+      return
+    }
+
+    if (!certFileInput) {
+      setCertInputError('Selecciona el archivo PDF del certificado de calibración.')
+      return
+    }
+
+    const newCert: DraftPatronCertificado = {
+      tempId: `draft-cert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      numero_certificado: num,
+      fecha_calibracion: fEmision,
+      proxima_calibracion: fVenc,
+      certificado_url: '',
+      file: certFileInput,
+      fileName: certFileInput.name,
+    }
+
+    setDraftCerts(prev => [newCert, ...prev])
+    setCertNumeroInput('')
+    setCertFechaEmisionInput('')
+    setCertFechaVencimientoInput('')
+    setCertFileInput(null)
+  }
+
+  function handleEditDraftCert(item: DraftPatronCertificado) {
+    setCertInputError('')
+    setEditingCertTempId(item.tempId)
+    setCertNumeroInput(item.numero_certificado)
+    setCertFechaEmisionInput(item.fecha_calibracion)
+    setCertFechaVencimientoInput(item.proxima_calibracion)
+    setCertFileInput(null)
+  }
+
+  function handleRemoveDraftCert(item: DraftPatronCertificado) {
+    if (item.existingId) {
+      setDeletedCertIds(prev => [...prev, item.existingId!])
+    }
+    setDraftCerts(prev => prev.filter(c => c.tempId !== item.tempId))
+    if (editingCertTempId === item.tempId) {
+      setEditingCertTempId(null)
+      setCertNumeroInput('')
+      setCertFechaEmisionInput('')
+      setCertFechaVencimientoInput('')
+      setCertFileInput(null)
+    }
+  }
 
   async function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
-    const prox = String(form.get('proxima_calibracion') ?? '')
-    const today = new Date().toISOString().slice(0, 10)
-    await saveRecord('trazabilidades', {
-      patron: String(form.get('patron') ?? '').toUpperCase(),
-      variable: String(form.get('variable') ?? ''),
-      marca: String(form.get('marca') ?? ''),
-      modelo: String(form.get('modelo') ?? ''),
-      serie: String(form.get('serie') ?? ''),
-      inventario: String(form.get('inventario') ?? 'No registra'),
-      fecha_calibracion: String(form.get('fecha_calibracion') ?? '') || null,
-      proxima_calibracion: prox || null,
-      numero_certificado: String(form.get('numero_certificado') ?? ''),
-      certificado_url: String(form.get('certificado_url') ?? ''),
-      status: prox && prox < today ? 'Red' : 'Green',
-    })
-    setModalOpen(false)
-    onRefresh()
+    setBusy(true)
+    setError('')
+    try {
+      const patronNombre = String(form.get('patron') ?? '').trim().toUpperCase()
+      const variable = String(form.get('variable') ?? '').trim()
+      const marca = String(form.get('marca') ?? '').trim()
+      const modelo = String(form.get('modelo') ?? '').trim()
+      const serie = String(form.get('serie') ?? '').trim()
+      const inventario = String(form.get('inventario') ?? '').trim() || 'No registra'
+
+      // Si el usuario dejó un certificado diligenciado en las casillas sin pulsar "Agregar Certificado", lo incluimos automáticamente
+      const finalCerts = [...draftCerts]
+      if (certNumeroInput.trim() && certFechaEmisionInput.trim() && (certFileInput || editingCertTempId)) {
+        const autoVenc = certFechaVencimientoInput.trim() || addOneYearIso(certFechaEmisionInput.trim())
+        if (editingCertTempId) {
+          const idx = finalCerts.findIndex(c => c.tempId === editingCertTempId)
+          if (idx >= 0) {
+            finalCerts[idx] = {
+              ...finalCerts[idx],
+              numero_certificado: certNumeroInput.trim(),
+              fecha_calibracion: certFechaEmisionInput.trim(),
+              proxima_calibracion: autoVenc,
+              file: certFileInput ?? finalCerts[idx].file ?? null,
+              fileName: certFileInput ? certFileInput.name : finalCerts[idx].fileName,
+            }
+          }
+        } else if (certFileInput) {
+          finalCerts.unshift({
+            tempId: `auto-cert-${Date.now()}`,
+            numero_certificado: certNumeroInput.trim(),
+            fecha_calibracion: certFechaEmisionInput.trim(),
+            proxima_calibracion: autoVenc,
+            certificado_url: '',
+            file: certFileInput,
+            fileName: certFileInput.name,
+          })
+        }
+      }
+
+      if (finalCerts.length === 0) {
+        throw new Error('Debes adjuntar al menos un Certificado de Calibración en PDF para el instrumento patrón.')
+      }
+
+      // Subir archivos PDF de los certificados nuevos o actualizados
+      const resolvedCerts: Array<DraftPatronCertificado & { finalUrl: string }> = []
+      for (const c of finalCerts) {
+        let finalUrl = c.certificado_url
+        if (c.file) {
+          finalUrl = await uploadBiomedicoFile(
+            `trazabilidades/${patronNombre.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+            c.file,
+          )
+        }
+        resolvedCerts.push({ ...c, finalUrl })
+      }
+
+      // Ordenar certificados del más reciente al más antiguo para sincronizar el vigente en la fila principal del patrón
+      resolvedCerts.sort((a, b) => b.fecha_calibracion.localeCompare(a.fecha_calibracion))
+      const latest = resolvedCerts[0]
+      const status = latest.proxima_calibracion && latest.proxima_calibracion < today ? 'Red' : 'Green'
+
+      const savedPatron = await saveRecord(
+        'trazabilidades',
+        {
+          patron: patronNombre,
+          variable,
+          marca,
+          modelo,
+          serie,
+          inventario,
+          fecha_calibracion: latest.fecha_calibracion || null,
+          proxima_calibracion: latest.proxima_calibracion || null,
+          numero_certificado: latest.numero_certificado,
+          certificado_url: latest.finalUrl,
+          status,
+        },
+        editingPatron ? text(editingPatron, 'id') : undefined,
+      )
+
+      const patronId = text(savedPatron, 'id') || (editingPatron ? text(editingPatron, 'id') : '')
+
+      // Eliminar certificados marcados para borrado
+      for (const delId of deletedCertIds) {
+        await deleteRecord('trazabilidadesCertificados', delId)
+      }
+
+      // Guardar / actualizar todos los certificados en trazabilidades_certificados
+      for (const c of resolvedCerts) {
+        await saveRecord(
+          'trazabilidadesCertificados',
+          {
+            trazabilidad_id: patronId || null,
+            patron: patronNombre,
+            variable,
+            marca,
+            modelo,
+            serie,
+            fecha_calibracion: c.fecha_calibracion || null,
+            proxima_calibracion: c.proxima_calibracion || null,
+            numero_certificado: c.numero_certificado,
+            certificado_url: c.finalUrl,
+          },
+          c.existingId,
+        )
+      }
+
+      setModalOpen(false)
+      setEditingPatron(null)
+      onRefresh()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDeletePatron(patronRow: DataRow) {
+    if (!window.confirm(`¿Eliminar el instrumento patrón "${text(patronRow, 'patron')}" y su historial de certificados?`)) return
+    try {
+      await deleteRecord('trazabilidades', text(patronRow, 'id'))
+      onRefresh()
+    } catch (err) {
+      alert(errorMessage(err))
+    }
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <section className="panel" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <section className="panel" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: 17 }}>Trazabilidades e Instrumentos Patrón de Medición</h2>
+          <h2 style={{ margin: 0, fontSize: 17 }}>Trazabilidades e Instrumentos Patrón de Medición ({rows.length})</h2>
           <p style={{ margin: '3px 0 0', color: '#64748b', fontSize: 12.5 }}>
-            Control de vigencia de calibración de simuladores NIBP, analizadores multiparámetro, masas patrón y termohigrómetros.
+            Control de vigencia e historial de certificados PDF ONAC / Laboratorio de los instrumentos patrón utilizados en la calibración de equipos.
           </p>
         </div>
-        <button className="button button-primary" onClick={() => setModalOpen(true)}>
+        <button className="button button-primary" onClick={openNewPatron}>
           <Plus size={15} /> Registrar Equipo Patrón
         </button>
       </section>
@@ -761,20 +1066,29 @@ export function TraceabilityModule({
                 <th>Patrón / Instrumento</th>
                 <th>Variable Medida</th>
                 <th>Marca / Modelo / Serie</th>
-                <th>N.º Certificado</th>
-                <th>Calibración / Próxima</th>
-                <th>Soporte</th>
+                <th>Certificado Vigente</th>
+                <th>Emisión → Vencimiento</th>
+                <th>Soporte PDF e Historial</th>
+                <th>Acciones</th>
               </tr>
             </thead>
             <tbody>
               {rows.map(t => {
-                const isOk = text(t, 'status') !== 'Red'
+                const certs = getCertsForPatron(t)
+                const latestCert = certs[0]
+                const numCert = latestCert ? text(latestCert, 'numero_certificado') : text(t, 'numero_certificado')
+                const fEmision = latestCert ? text(latestCert, 'fecha_calibracion') : text(t, 'fecha_calibracion')
+                const fProx = latestCert ? text(latestCert, 'proxima_calibracion') : text(t, 'proxima_calibracion')
+                const pdfUrl = latestCert ? text(latestCert, 'certificado_url') : text(t, 'certificado_url')
+                const isOk = !(fProx && fProx < today) && text(t, 'status') !== 'Red'
+                const totalCerts = Math.max(certs.length, numCert ? 1 : 0)
+
                 return (
                   <tr key={text(t, 'id')}>
                     <td>
                       <span
                         style={{
-                          padding: '2px 8px',
+                          padding: '3px 9px',
                           borderRadius: 99,
                           fontSize: 11,
                           fontWeight: 700,
@@ -782,26 +1096,65 @@ export function TraceabilityModule({
                           color: isOk ? '#15803d' : '#b91c1c',
                         }}
                       >
-                        {isOk ? 'Vigente' : 'Vencido'}
+                        ● {isOk ? 'Vigente' : 'Vencido'}
                       </span>
                     </td>
-                    <td><strong>{text(t, 'patron')}</strong></td>
+                    <td>
+                      <strong>{text(t, 'patron')}</strong>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        Inv: {text(t, 'inventario') || 'No registra'}
+                      </div>
+                    </td>
                     <td>{text(t, 'variable')}</td>
                     <td>
-                      {text(t, 'marca')} · {text(t, 'modelo')} (S/N: {text(t, 'serie')})
-                    </td>
-                    <td><strong>{text(t, 'numero_certificado')}</strong></td>
-                    <td>
-                      {dateLabel(text(t, 'fecha_calibracion'))} → {dateLabel(text(t, 'proxima_calibracion'))}
+                      {text(t, 'marca')} · {text(t, 'modelo')}
+                      <div style={{ fontSize: 11, color: '#64748b' }}>S/N: {text(t, 'serie')}</div>
                     </td>
                     <td>
-                      {text(t, 'certificado_url') ? (
-                        <a href={text(t, 'certificado_url')} target="_blank" rel="noreferrer" className="portal-link">
-                          <ExternalLink size={13} /> Certificado
+                      <strong style={{ color: '#007DFC' }}>{numCert || 'Sin certificado'}</strong>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        {totalCerts} {totalCerts === 1 ? 'certificado registrado' : 'certificados en historial'}
+                      </div>
+                    </td>
+                    <td>
+                      {dateLabel(fEmision)} → <strong>{dateLabel(fProx)}</strong>
+                    </td>
+                    <td>
+                      {pdfUrl ? (
+                        <a
+                          href={pdfUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="button button-secondary"
+                          style={{ minHeight: 28, padding: '3px 10px', fontSize: 11.5, textDecoration: 'none' }}
+                        >
+                          <ExternalLink size={13} /> Abrir Certificado PDF
                         </a>
                       ) : (
-                        'Sin adjunto'
+                        <span style={{ fontSize: 11.5, color: '#64748b' }}>Sin PDF</span>
                       )}
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="button button-secondary"
+                          title="Editar patrón o renovar certificado PDF"
+                          style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5 }}
+                          onClick={() => openEditPatron(t)}
+                        >
+                          <Pencil size={13} /> Certificados / Editar
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-secondary"
+                          title="Eliminar instrumento patrón"
+                          style={{ minHeight: 28, padding: '3px 8px', fontSize: 11.5, color: '#B91C1C' }}
+                          onClick={() => void handleDeletePatron(t)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 )
@@ -812,65 +1165,326 @@ export function TraceabilityModule({
         {!rows.length && (
           <div className="empty-state">
             <ShieldCheck size={24} />
-            <strong>No hay patrones registrados aún</strong>
+            <strong>No hay instrumentos patrón registrados aún</strong>
           </div>
         )}
       </section>
 
       {modalOpen && (
         <div className="record-dialog-backdrop" role="dialog" aria-modal="true">
-          <div className="record-dialog" style={{ maxWidth: 640, width: '95%' }}>
+          <div className="record-dialog" style={{ maxWidth: 820, width: '96%' }}>
             <header className="record-dialog-header">
-              <h2>Registrar Instrumento Patrón de Trazabilidad</h2>
+              <div>
+                <h2>
+                  {editingPatron
+                    ? `Editar Instrumento Patrón y Certificados · ${text(editingPatron, 'patron')}`
+                    : 'Registrar Instrumento Patrón de Trazabilidad'}
+                </h2>
+                <p>
+                  Registra los datos del instrumento patrón y carga su historial de certificados de calibración en PDF (la vigencia sugiere 1 año a partir de la emisión y es editable).
+                </p>
+              </div>
               <button type="button" className="icon-button" onClick={() => setModalOpen(false)}>
                 <X size={18} />
               </button>
             </header>
-            <form onSubmit={handleSave} className="record-dialog-body">
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <label className="form-field">
+            <form
+              key={editingPatron ? text(editingPatron, 'id') : 'new-patron'}
+              onSubmit={handleSave}
+              className="record-dialog-body"
+              style={{ maxHeight: '80vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}
+            >
+              {error && <div className="portal-error">{error}</div>}
+
+              {/* SECCIÓN 1: DATOS DEL INSTRUMENTO PATRÓN */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Nombre del Patrón *</span>
-                  <input name="patron" required placeholder="Ej. SIMULADOR NIBP, MASAS 5 KG..." />
+                  <input
+                    name="patron"
+                    defaultValue={text(editingPatron, 'patron')}
+                    required
+                    placeholder="Ej. SIMULADOR NIBP, MASAS 5 KG..."
+                  />
                 </label>
-                <label className="form-field">
-                  <span>Variable *</span>
-                  <input name="variable" required placeholder="Ej. mmHg, Kg, BPM, Hz..." />
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Variable Medida *</span>
+                  <input
+                    name="variable"
+                    defaultValue={text(editingPatron, 'variable')}
+                    required
+                    placeholder="Ej. mmHg, Kg, BPM, °C..."
+                  />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Código Inventario / Interno</span>
+                  <input
+                    name="inventario"
+                    defaultValue={text(editingPatron, 'inventario')}
+                    placeholder="Ej. PAT-01 o No registra"
+                  />
+                </label>
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Marca *</span>
-                  <input name="marca" required placeholder="Ej. CONTEC, FLUKE..." />
+                  <input
+                    name="marca"
+                    defaultValue={text(editingPatron, 'marca')}
+                    required
+                    placeholder="Ej. CONTEC, FLUKE, PINZUAR..."
+                  />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Modelo *</span>
-                  <input name="modelo" required placeholder="Ej. MS200" />
+                  <input
+                    name="modelo"
+                    defaultValue={text(editingPatron, 'modelo')}
+                    required
+                    placeholder="Ej. MS200"
+                  />
                 </label>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Serie *</span>
-                  <input name="serie" required />
-                </label>
-                <label className="form-field">
-                  <span>N.º de Certificado ONAC / Laboratorio *</span>
-                  <input name="numero_certificado" required placeholder="Ej. CMK-PRES-26242L" />
-                </label>
-                <label className="form-field">
-                  <span>Fecha Calibración *</span>
-                  <input type="date" name="fecha_calibracion" required />
-                </label>
-                <label className="form-field">
-                  <span>Próxima Calibración *</span>
-                  <input type="date" name="proxima_calibracion" required />
+                  <input
+                    name="serie"
+                    defaultValue={text(editingPatron, 'serie')}
+                    required
+                    placeholder="Número de serie del patrón"
+                  />
                 </label>
               </div>
-              <label className="form-field" style={{ marginTop: 10 }}>
-                <span>URL del Certificado PDF (Opcional)</span>
-                <input name="certificado_url" placeholder="https://..." />
-              </label>
-              <footer className="record-dialog-footer" style={{ marginTop: 14 }}>
+
+              {/* SECCIÓN 2: GESTIÓN E HISTORIAL DE CERTIFICADOS DE CALIBRACIÓN EN PDF */}
+              <div
+                style={{
+                  padding: 16,
+                  borderRadius: 14,
+                  background: '#F8FAFC',
+                  border: '1px solid #CBD5E1',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div>
+                    <strong style={{ fontSize: 13.5, color: '#0A2540', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <FileText size={16} color="#007DFC" /> Certificados de Calibración del Patrón (PDF)
+                    </strong>
+                    <span style={{ fontSize: 12, color: '#64748B' }}>
+                      Agrega los certificados ONAC / Laboratorio a medida que se renuevan. La fecha de vencimiento se sugiere a 1 año de la emisión y puedes editarla.
+                    </span>
+                  </div>
+                  <span
+                    style={{
+                      padding: '3px 10px',
+                      borderRadius: 99,
+                      background: '#EBFEFF',
+                      color: '#007DFC',
+                      fontWeight: 700,
+                      fontSize: 11.5,
+                      border: '1px solid #13D3F788',
+                    }}
+                  >
+                    {draftCerts.length} {draftCerts.length === 1 ? 'certificado en trazabilidad' : 'certificados en trazabilidad'}
+                  </span>
+                </div>
+
+                {certInputError && (
+                  <div
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      background: '#FEF2F2',
+                      border: '1px solid #FECACA',
+                      color: '#B91C1C',
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {certInputError}
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1.1fr 0.9fr 0.9fr 1.2fr auto',
+                    gap: 10,
+                    alignItems: 'end',
+                    background: '#FFFFFF',
+                    padding: 12,
+                    borderRadius: 10,
+                    border: editingCertTempId ? '1.5px solid #007DFC' : '1px solid #E2E8F0',
+                  }}
+                >
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>N.º de Certificado *</span>
+                    <input
+                      value={certNumeroInput}
+                      onChange={e => setCertNumeroInput(e.target.value)}
+                      placeholder="Ej. CMK-PRES-26242L"
+                    />
+                  </label>
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Fecha de Emisión *</span>
+                    <input
+                      type="date"
+                      value={certFechaEmisionInput}
+                      onChange={e => {
+                        const emision = e.target.value
+                        setCertFechaEmisionInput(emision)
+                        if (emision) {
+                          setCertFechaVencimientoInput(addOneYearIso(emision))
+                        }
+                      }}
+                    />
+                  </label>
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Fecha de Vencimiento (1 año) *</span>
+                    <input
+                      type="date"
+                      value={certFechaVencimientoInput}
+                      onChange={e => setCertFechaVencimientoInput(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="form-field" style={{ margin: 0 }}>
+                    <span>Soporte PDF {editingCertTempId ? '(Opcional si no cambia)' : '*'}</span>
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf,image/*"
+                      onChange={e => setCertFileInput(e.target.files?.[0] ?? null)}
+                      style={{ padding: '6px 8px', fontSize: 11.5 }}
+                    />
+                  </label>
+
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {editingCertTempId && (
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        onClick={() => {
+                          setEditingCertTempId(null)
+                          setCertNumeroInput('')
+                          setCertFechaEmisionInput('')
+                          setCertFechaVencimientoInput('')
+                          setCertFileInput(null)
+                          setCertInputError('')
+                        }}
+                      >
+                        Cancelar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      style={{
+                        background: editingCertTempId ? '#007DFC' : '#EBFEFF',
+                        color: editingCertTempId ? '#FFFFFF' : '#007DFC',
+                        borderColor: '#007DFC',
+                        fontWeight: 700,
+                      }}
+                      onClick={handleSaveDraftCert}
+                    >
+                      <FilePlus2 size={15} /> {editingCertTempId ? 'Actualizar' : 'Agregar Certificado'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Historial de Certificados del Patrón */}
+                {draftCerts.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {draftCerts.map((item, idx) => {
+                      const isVencido = Boolean(item.proxima_calibracion && item.proxima_calibracion < today)
+                      return (
+                        <div
+                          key={item.tempId}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '8px 12px',
+                            borderRadius: 8,
+                            background: editingCertTempId === item.tempId ? '#EBFEFF' : '#FFFFFF',
+                            border: editingCertTempId === item.tempId ? '1px solid #007DFC' : '1px solid #E2E8F0',
+                            gap: 10,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <FileText size={16} color="#007DFC" />
+                            <div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <strong style={{ fontSize: 12.5, color: '#0A2540' }}>
+                                  Certificado N.º {item.numero_certificado}
+                                </strong>
+                                {idx === 0 && (
+                                  <span
+                                    style={{
+                                      fontSize: 10.5,
+                                      fontWeight: 700,
+                                      padding: '1px 7px',
+                                      borderRadius: 99,
+                                      background: isVencido ? '#FEE2E2' : '#DCFCE7',
+                                      color: isVencido ? '#B91C1C' : '#15803D',
+                                    }}
+                                  >
+                                    {isVencido ? 'Vencido' : 'Actual / Vigente'}
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: 11, color: '#64748B' }}>
+                                Emisión: <strong>{dateLabel(item.fecha_calibracion)}</strong> · Vencimiento:{' '}
+                                <strong>{dateLabel(item.proxima_calibracion)}</strong>
+                                {item.fileName ? ` · Archivo: ${item.fileName}` : ''}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            {item.certificado_url && !item.file && (
+                              <a
+                                href={item.certificado_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="button button-secondary"
+                                style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5, textDecoration: 'none' }}
+                              >
+                                <ExternalLink size={13} /> Ver PDF
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              className="button button-secondary"
+                              style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5 }}
+                              onClick={() => handleEditDraftCert(item)}
+                            >
+                              <Pencil size={13} /> Editar
+                            </button>
+                            <button
+                              type="button"
+                              className="button button-secondary"
+                              style={{ minHeight: 28, padding: '3px 8px', fontSize: 11.5, color: '#B91C1C' }}
+                              onClick={() => handleRemoveDraftCert(item)}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <footer className="record-dialog-footer" style={{ marginTop: 4 }}>
                 <button type="button" className="button button-secondary" onClick={() => setModalOpen(false)}>
                   Cancelar
                 </button>
-                <button type="submit" className="button button-primary">
-                  Guardar Patrón
+                <button type="submit" className="button button-primary" disabled={busy}>
+                  {busy ? 'Guardando…' : editingPatron ? 'Guardar Cambios' : 'Guardar Patrón y Certificados'}
                 </button>
               </footer>
             </form>
