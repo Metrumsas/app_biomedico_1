@@ -44,11 +44,11 @@ import {
 const modules = [
   { id: 'dashboard', label: 'Resumen general', icon: LayoutDashboard, superAdminOnly: false },
   { id: 'inventario', label: 'Inventario', icon: Package, superAdminOnly: false },
+  { id: 'cronograma', label: 'Cronograma', icon: CalendarDays, superAdminOnly: false },
   { id: 'mantenimiento', label: 'Mantenimiento', icon: Wrench, superAdminOnly: false },
   { id: 'calibracion', label: 'Calibración', icon: Gauge, superAdminOnly: false },
   { id: 'solicitudes', label: 'Solicitudes', icon: AlertTriangle, superAdminOnly: false },
   { id: 'inactivos', label: 'Inactivos', icon: PowerOff, superAdminOnly: false },
-  { id: 'cronograma', label: 'Cronograma', icon: CalendarDays, superAdminOnly: false },
   { id: 'proximos', label: 'Próximos', icon: CalendarClock, superAdminOnly: false },
   { id: 'repuestos', label: 'Repuestos', icon: ClipboardList, superAdminOnly: false },
   { id: 'trazabilidades', label: 'Trazabilidades', icon: ShieldCheck, superAdminOnly: false },
