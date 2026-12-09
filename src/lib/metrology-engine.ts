@@ -1,4 +1,9 @@
 export type PuntoCalibracionMedido = {
+  variable?: string
+  unidad?: string
+  rango_medicion?: string
+  rango_calibracion?: string
+  division_escala?: number
   nominal: number
   toma1: number
   toma2: number

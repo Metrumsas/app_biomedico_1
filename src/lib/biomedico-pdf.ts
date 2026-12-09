@@ -923,22 +923,51 @@ export async function generarCertificadoCalibracionPdf(calibracion: DataRow) {
     ? (calibracion.mediciones as PuntoCalibracionMedido[])
     : []
 
+  // Agrupar mediciones por variable para soportar equipos multi-variable (cada una con su propio MEP y División de Escala)
+  const varGroups = new Map<string, PuntoCalibracionMedido[]>()
+  for (const m of mediciones) {
+    const vName = m.variable || text(calibracion, 'variable_metrologica') || 'Variable'
+    const list = varGroups.get(vName) ?? []
+    list.push(m)
+    varGroups.set(vName, list)
+  }
+
+  if (varGroups.size > 1) {
+    doc.section(`Variables Metrológicas Evaluadas (${varGroups.size})`)
+    doc.table(
+      ['Variable Metrológica', 'Rango Medición', 'Rango Calibración', 'MEP (±)', 'Div. Escala', 'Resultado'],
+      Array.from(varGroups.entries()).map(([vName, pts]) => {
+        const sample = pts[0]
+        const ok = pts.every(p => p.aprobado)
+        return [
+          vName,
+          sample?.rango_medicion || '-',
+          sample?.rango_calibracion || '-',
+          `±${Number(sample?.mep ?? calibracion.mep ?? 0).toFixed(2)}`,
+          String(sample?.division_escala ?? calibracion.division_escala ?? '-'),
+          ok ? 'APROBADO' : 'NO CUMPLE',
+        ]
+      }),
+      [0.28, 0.16, 0.16, 0.12, 0.12, 0.16],
+    )
+  }
+
   doc.section('Resultados de Medición Metrológica Punto a Punto')
   doc.table(
-    ['Nominal', 'Toma 1', 'Toma 2', 'Toma 3', 'Suma', 'Promedio', 'Error', 'Desv.', 'MEP', 'Conformidad'],
+    ['Variable', 'Nominal', 'Toma 1', 'Toma 2', 'Toma 3', 'Promedio', 'Error', 'Desv.', 'MEP', 'Conformidad'],
     mediciones.map(m => [
+      m.variable || text(calibracion, 'variable_metrologica'),
       Number(m.nominal).toFixed(2),
       Number(m.toma1).toFixed(2),
       Number(m.toma2).toFixed(2),
       Number(m.toma3).toFixed(2),
-      Number(m.suma).toFixed(2),
       Number(m.promedio).toFixed(2),
       Number(m.error).toFixed(2),
       Number(m.desviacion).toFixed(2),
       `±${Number(m.mep).toFixed(2)}`,
       m.aprobado ? 'APROBADO' : 'NO CUMPLE',
     ]),
-    [0.10, 0.09, 0.09, 0.09, 0.10, 0.11, 0.09, 0.09, 0.10, 0.14],
+    [0.20, 0.08, 0.08, 0.08, 0.08, 0.10, 0.08, 0.08, 0.09, 0.13],
   )
 
   doc.paragraph(

@@ -35,6 +35,38 @@ type PuntoInput = {
   toma3: number
 }
 
+type VariableMedicionBloque = {
+  blockId: string
+  variable: string
+  unidad: string
+  rangoMedicion: string
+  rangoCalibracion: string
+  mep: number
+  divisionEscala: number
+  puntosInput: PuntoInput[]
+}
+
+function buildVariableBlock(varRow: DataRow): VariableMedicionBloque {
+  const pts = Array.isArray(varRow.puntos_calibracion)
+    ? (varRow.puntos_calibracion as number[])
+    : [60, 100, 150]
+  return {
+    blockId: `${text(varRow, 'id') || text(varRow, 'variable')}-${Math.random().toString(36).slice(2, 6)}`,
+    variable: text(varRow, 'variable'),
+    unidad: text(varRow, 'unidad'),
+    rangoMedicion: text(varRow, 'rango_medicion'),
+    rangoCalibracion: text(varRow, 'rango_calibracion'),
+    mep: Number(varRow.mep) || 1.0,
+    divisionEscala: Number(varRow.division_escala) || 0.1,
+    puntosInput: pts.map(p => ({
+      nominal: Number(p),
+      toma1: Number(p),
+      toma2: Number(p),
+      toma3: Number(p),
+    })),
+  }
+}
+
 export default function CalibrationModule({
   data,
   user,
@@ -65,57 +97,53 @@ export default function CalibrationModule({
   const [marca, setMarca] = useState('')
   const [modelo, setModelo] = useState('')
   const [serie, setSerie] = useState('')
-  const [sede, setSede] = useState('Principal')
-  const [servicio, setServicio] = useState('CONSULTORIO 1')
+  const [sede, setSede] = useState('')
+  const [servicio, setServicio] = useState('')
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10))
   const [proximaCalibracion, setProximaCalibracion] = useState(() => {
     const d = new Date()
     d.setUTCFullYear(d.getUTCFullYear() + 1)
     return d.toISOString().slice(0, 10)
   })
-  const [temperatura, setTemperatura] = useState('22.4')
-  const [humedad, setHumedad] = useState('45')
-  const [variableSeleccionada, setVariableSeleccionada] = useState('')
-  const [rangoMedicion, setRangoMedicion] = useState('0 a 180')
-  const [rangoCalibracion, setRangoCalibracion] = useState('20 a 150')
-  const [mep, setMep] = useState(2.0)
-  const [divisionEscala, setDivisionEscala] = useState(0.5)
+  const [temperatura, setTemperatura] = useState('')
+  const [humedad, setHumedad] = useState('')
+  const [variableToAdd, setVariableToAdd] = useState('')
+  const [variableBlocks, setVariableBlocks] = useState<VariableMedicionBloque[]>([])
   const [trazabilidadId, setTrazabilidadId] = useState('')
-  const [patronNombre, setPatronNombre] = useState('MASAS PATRÓN CLASE F2')
-  const [patronMarca, setPatronMarca] = useState('PINZUAR')
-  const [patronSerie, setPatronSerie] = useState('01')
-  const [patronCertificado, setPatronCertificado] = useState('66581 C')
-  const [patronFechaCal, setPatronFechaCal] = useState('2026-06-11')
-  const [puntosInput, setPuntosInput] = useState<PuntoInput[]>([
-    { nominal: 60, toma1: 60, toma2: 60, toma3: 60 },
-    { nominal: 100, toma1: 100, toma2: 100, toma3: 100 },
-    { nominal: 150, toma1: 150, toma2: 150, toma3: 150 },
-  ])
+  const [patronNombre, setPatronNombre] = useState('')
+  const [patronMarca, setPatronMarca] = useState('')
+  const [patronSerie, setPatronSerie] = useState('')
+  const [patronCertificado, setPatronCertificado] = useState('')
+  const [patronFechaCal, setPatronFechaCal] = useState('')
   const [firmaEjecuta, setFirmaEjecuta] = useState(user.firma_data_url || '')
 
   const variables = data.variablesMetrologicas.rows
   const patrones = data.trazabilidades.rows
   const sedesList = extractSedesList(data)
 
-  function applyVariable(varRow: DataRow) {
-    setVariableSeleccionada(text(varRow, 'variable'))
-    setRangoMedicion(text(varRow, 'rango_medicion'))
-    setRangoCalibracion(text(varRow, 'rango_calibracion'))
-    const m = Number(varRow.mep) || 1.0
-    const div = Number(varRow.division_escala) || 0.1
-    setMep(m)
-    setDivisionEscala(div)
-    const pts = Array.isArray(varRow.puntos_calibracion)
-      ? (varRow.puntos_calibracion as number[])
-      : [60, 100, 150]
-    setPuntosInput(
-      pts.map(p => ({
-        nominal: Number(p),
-        toma1: Number(p),
-        toma2: Number(p),
-        toma3: Number(p),
-      })),
-    )
+  function clearEquipoFields() {
+    setEquipoId('')
+    setCodigoInterno('')
+    setCodigoInventario('')
+    setEquipoNombre('')
+    setMarca('')
+    setModelo('')
+    setSerie('')
+    setSede('')
+    setServicio('')
+    setVariableBlocks([])
+  }
+
+  function addVariableByName(varName: string) {
+    const clean = varName.trim()
+    if (!clean) return
+    const found = variables.find(v => text(v, 'variable') === clean)
+    if (!found) return
+    if (variableBlocks.some(b => b.variable.toLowerCase() === clean.toLowerCase())) {
+      return
+    }
+    setVariableBlocks(prev => [...prev, buildVariableBlock(found)])
+    setVariableToAdd('')
   }
 
   function fillFromEquipo(eq: DataRow) {
@@ -127,34 +155,57 @@ export default function CalibrationModule({
     setMarca(text(eq, 'marca'))
     setModelo(text(eq, 'modelo'))
     setSerie(text(eq, 'serie'))
-    setSede(text(eq, 'sede') || 'Principal')
-    setServicio(text(eq, 'servicio') || 'CONSULTORIO 1')
+    setSede(text(eq, 'sede'))
+    setServicio(text(eq, 'servicio'))
 
-    const matchVar = variables.find(v =>
-      nombreEq.toLowerCase().includes(text(v, 'variable').split(' ')[0].toLowerCase()),
-    )
-    if (matchVar) applyVariable(matchVar)
-    else if (variables.length && !variableSeleccionada) applyVariable(variables[0])
+    // Detectar todas las variables del catálogo que coinciden con la familia del equipo (ej. Oximetro BPM + Oximetro SPO2)
+    const firstKeyword = nombreEq.trim().split(/\s+/)[0]?.toLowerCase() || ''
+    const matchedVars = firstKeyword.length >= 4
+      ? variables.filter(v => text(v, 'variable').toLowerCase().includes(firstKeyword))
+      : []
+
+    if (matchedVars.length > 0) {
+      setVariableBlocks(matchedVars.map(v => buildVariableBlock(v)))
+    } else {
+      setVariableBlocks([])
+    }
   }
 
   useEffect(() => {
-    if (variables.length && !variableSeleccionada) {
-      applyVariable(variables[0])
-    }
-  }, [variables.length])
-
-  useEffect(() => {
     if (preselectedEquipo) {
+      setError('')
       fillFromEquipo(preselectedEquipo)
       setModalOpen(true)
       onClearPreselected()
     }
   }, [preselectedEquipo])
 
-  const medicionesCalculadas: PuntoCalibracionMedido[] = puntosInput.map(p =>
-    calcularPuntoMetrologico(p.nominal, p.toma1, p.toma2, p.toma3, mep, divisionEscala),
-  )
-  const estadoCalculado = estadoGlobalCalibracion(medicionesCalculadas)
+  const bloquesCalculados = variableBlocks.map(block => {
+    const puntosCalc: PuntoCalibracionMedido[] = block.puntosInput.map(pt => ({
+      ...calcularPuntoMetrologico(
+        pt.nominal,
+        pt.toma1,
+        pt.toma2,
+        pt.toma3,
+        block.mep,
+        block.divisionEscala,
+      ),
+      variable: block.variable,
+      unidad: block.unidad,
+      rango_medicion: block.rangoMedicion,
+      rango_calibracion: block.rangoCalibracion,
+      division_escala: block.divisionEscala,
+    }))
+    const estadoVariable = estadoGlobalCalibracion(puntosCalc)
+    return {
+      ...block,
+      puntosCalc,
+      estadoVariable,
+    }
+  })
+
+  const todasLasMediciones: PuntoCalibracionMedido[] = bloquesCalculados.flatMap(b => b.puntosCalc)
+  const estadoCalculado = estadoGlobalCalibracion(todasLasMediciones)
 
   const calibraciones = data.calibraciones.rows
   const normalizedQuery = query.trim().toLowerCase()
@@ -182,9 +233,25 @@ export default function CalibrationModule({
     setBusy(true)
     setError('')
     try {
+      if (!equipoId) {
+        throw new Error('Selecciona el equipo biomédico desde el listado del Inventario.')
+      }
+      if (bloquesCalculados.length === 0) {
+        throw new Error('Agrega al menos una Variable Metrológica para realizar la medición del equipo.')
+      }
+
       const numeroCertificado =
         String(form.get('numero_certificado') ?? '').trim() ||
         Math.random().toString(16).slice(2, 10)
+
+      const variablesResumen = bloquesCalculados.map(b => b.variable).join(' + ')
+      const rangoMedResumen = bloquesCalculados
+        .map(b => (bloquesCalculados.length > 1 ? `${b.variable}: ${b.rangoMedicion}` : b.rangoMedicion))
+        .join(' | ')
+      const rangoCalResumen = bloquesCalculados
+        .map(b => (bloquesCalculados.length > 1 ? `${b.variable}: ${b.rangoCalibracion}` : b.rangoCalibracion))
+        .join(' | ')
+      const firstBlock = bloquesCalculados[0]
 
       const payload: DataRow = {
         numero_certificado: numeroCertificado,
@@ -202,18 +269,18 @@ export default function CalibrationModule({
         lugar_calibracion: String(form.get('lugar_calibracion') ?? 'Instalaciones del cliente').trim(),
         temperatura_c: Number(temperatura) || 22.0,
         humedad_relativa: Number(humedad) || 45.0,
-        variable_metrologica: variableSeleccionada || 'Bascula Kg',
-        rango_medicion: rangoMedicion,
-        rango_calibracion: rangoCalibracion,
-        mep: Number(mep),
-        division_escala: Number(divisionEscala),
+        variable_metrologica: variablesResumen,
+        rango_medicion: rangoMedResumen,
+        rango_calibracion: rangoCalResumen,
+        mep: Number(firstBlock.mep),
+        division_escala: Number(firstBlock.divisionEscala),
         trazabilidad_id: trazabilidadId || null,
         patron_nombre: patronNombre.trim(),
         patron_marca: patronMarca.trim(),
         patron_serie: patronSerie.trim(),
         patron_certificado: patronCertificado.trim(),
         patron_fecha_calibracion: patronFechaCal || null,
-        mediciones: medicionesCalculadas,
+        mediciones: todasLasMediciones,
         status: estadoCalculado,
         observaciones: String(form.get('observaciones') ?? '').trim(),
         ejecutado_por_nombre: user.nombre_completo || user.correo,
@@ -224,7 +291,7 @@ export default function CalibrationModule({
       const saved = await saveRecord('calibraciones', payload)
       setModalOpen(false)
       onRefresh()
-      generarCertificadoCalibracionPdf(saved)
+      void generarCertificadoCalibracionPdf(saved)
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -246,6 +313,15 @@ export default function CalibrationModule({
             <button
               className="button button-primary"
               onClick={() => {
+                clearEquipoFields()
+                setTemperatura('')
+                setHumedad('')
+                setTrazabilidadId('')
+                setPatronNombre('')
+                setPatronMarca('')
+                setPatronSerie('')
+                setPatronCertificado('')
+                setPatronFechaCal('')
                 setError('')
                 setModalOpen(true)
               }}
@@ -489,7 +565,7 @@ export default function CalibrationModule({
                             {m.aprobado ? 'Green' : 'Red'}
                           </span>
                         </td>
-                        <td>{text(detailCert, 'variable_metrologica')}</td>
+                        <td>{m.variable || text(detailCert, 'variable_metrologica')}</td>
                         <td><strong>{Number(m.nominal).toFixed(2)}</strong></td>
                         <td>{Number(m.toma1).toFixed(2)}</td>
                         <td>{Number(m.toma2).toFixed(2)}</td>
@@ -528,38 +604,23 @@ export default function CalibrationModule({
             <form onSubmit={handleSaveCalibracion} className="record-dialog-body" style={{ maxHeight: '80vh', overflowY: 'auto' }}>
               {error && <div className="portal-error">{error}</div>}
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 14 }}>
+              {/* Selector del Equipo desde Inventario */}
+              <div style={{ padding: 12, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 14 }}>
                 <label className="form-field" style={{ margin: 0 }}>
-                  <span>1. Seleccionar Equipo del Inventario</span>
+                  <span>1. Seleccionar Equipo del Inventario Biomédico * (Autocompleta datos en solo lectura y sugiere sus variables)</span>
                   <select
                     value={equipoId}
                     onChange={e => {
                       const found = data.inventario.rows.find(x => text(x, 'id') === e.target.value)
                       if (found) fillFromEquipo(found)
-                      else setEquipoId('')
+                      else clearEquipoFields()
                     }}
+                    required
                   >
-                    <option value="">-- Seleccionar equipo o diligenciar abajo --</option>
+                    <option value="">-- Seleccionar equipo registrado ({data.inventario.rows.length} disponibles) --</option>
                     {data.inventario.rows.map(eq => (
                       <option key={text(eq, 'id')} value={text(eq, 'id')}>
-                        [{text(eq, 'sede')} · {text(eq, 'codigo_inventario')}] {text(eq, 'nombre')}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="form-field" style={{ margin: 0 }}>
-                  <span>2. Variable Metrológica (Carga Rango, MEP y Puntos Nominales)</span>
-                  <select
-                    value={variableSeleccionada}
-                    onChange={e => {
-                      const v = variables.find(x => text(x, 'variable') === e.target.value)
-                      if (v) applyVariable(v)
-                    }}
-                  >
-                    {variables.map(v => (
-                      <option key={text(v, 'id')} value={text(v, 'variable')}>
-                        {text(v, 'variable')} (Rango: {text(v, 'rango_calibracion')} | MEP: ±{text(v, 'mep')})
+                        [{text(eq, 'sede')} · {text(eq, 'codigo_inventario')}] {text(eq, 'nombre')} — S/N: {text(eq, 'serie')}
                       </option>
                     ))}
                   </select>
@@ -573,10 +634,25 @@ export default function CalibrationModule({
                 </label>
                 <label className="form-field">
                   <span>Fecha Calibración *</span>
-                  <input type="date" value={fecha} onChange={e => setFecha(e.target.value)} required />
+                  <input
+                    type="date"
+                    value={fecha}
+                    onChange={e => {
+                      const f = e.target.value
+                      setFecha(f)
+                      if (f) {
+                        const d = new Date(`${f}T12:00:00Z`)
+                        if (!Number.isNaN(d.getTime())) {
+                          d.setUTCFullYear(d.getUTCFullYear() + 1)
+                          setProximaCalibracion(d.toISOString().slice(0, 10))
+                        }
+                      }
+                    }}
+                    required
+                  />
                 </label>
                 <label className="form-field">
-                  <span>Próxima Calibración</span>
+                  <span>Próxima Calibración (1 año)</span>
                   <input type="date" value={proximaCalibracion} onChange={e => setProximaCalibracion(e.target.value)} />
                 </label>
                 <label className="form-field">
@@ -584,58 +660,88 @@ export default function CalibrationModule({
                   <input name="lugar_calibracion" defaultValue="Instalaciones del cliente" />
                 </label>
                 <label className="form-field">
-                  <span>Código Interno *</span>
-                  <input value={codigoInterno} onChange={e => setCodigoInterno(e.target.value)} required />
+                  <span>Código Interno (Inventario)</span>
+                  <input
+                    value={codigoInterno}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', fontWeight: 700, cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
-                  <span>Inventario (EB-#) *</span>
-                  <input value={codigoInventario} onChange={e => setCodigoInventario(e.target.value)} required />
+                  <span>Inventario (EB-#)</span>
+                  <input
+                    value={codigoInventario}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field" style={{ gridColumn: 'span 2' }}>
-                  <span>Nombre del Equipo *</span>
-                  <input value={equipoNombre} onChange={e => setEquipoNombre(e.target.value)} required />
+                  <span>Nombre del Equipo</span>
+                  <input
+                    value={equipoNombre}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#0A2540', fontWeight: 700, cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
                   <span>Marca</span>
-                  <input value={marca} onChange={e => setMarca(e.target.value)} />
+                  <input
+                    value={marca}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
                   <span>Modelo</span>
-                  <input value={modelo} onChange={e => setModelo(e.target.value)} />
+                  <input
+                    value={modelo}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
                   <span>Serie</span>
-                  <input value={serie} onChange={e => setSerie(e.target.value)} />
+                  <input
+                    value={serie}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
                   <span>Sede / Servicio</span>
-                  <input value={servicio} onChange={e => setServicio(e.target.value)} />
+                  <input
+                    value={[sede, servicio].filter(Boolean).join(' · ')}
+                    readOnly
+                    placeholder="Se carga del inventario"
+                    style={{ background: '#F1F5F9', color: '#475569', cursor: 'not-allowed' }}
+                  />
                 </label>
                 <label className="form-field">
-                  <span>Temperatura (°C) *</span>
-                  <input type="number" step="0.1" value={temperatura} onChange={e => setTemperatura(e.target.value)} required />
-                </label>
-                <label className="form-field">
-                  <span>Humedad Relativa (%) *</span>
-                  <input type="number" step="0.1" value={humedad} onChange={e => setHumedad(e.target.value)} required />
-                </label>
-                <label className="form-field">
-                  <span>MEP (± Error Máx.) *</span>
+                  <span>Temperatura Ambiental (°C) *</span>
                   <input
                     type="number"
-                    step="0.01"
-                    value={mep}
-                    onChange={e => setMep(Number(e.target.value))}
+                    step="0.1"
+                    value={temperatura}
+                    onChange={e => setTemperatura(e.target.value)}
+                    placeholder="Ej. 22.4"
                     required
                   />
                 </label>
                 <label className="form-field">
-                  <span>División de Escala</span>
+                  <span>Humedad Relativa (%) *</span>
                   <input
                     type="number"
-                    step="0.001"
-                    value={divisionEscala}
-                    onChange={e => setDivisionEscala(Number(e.target.value))}
+                    step="0.1"
+                    value={humedad}
+                    onChange={e => setHumedad(e.target.value)}
+                    placeholder="Ej. 45"
+                    required
                   />
                 </label>
               </div>
@@ -690,15 +796,15 @@ export default function CalibrationModule({
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
                   <label className="form-field" style={{ margin: 0 }}>
                     <span>Patrón</span>
-                    <input value={patronNombre} onChange={e => setPatronNombre(e.target.value)} />
+                    <input value={patronNombre} onChange={e => setPatronNombre(e.target.value)} placeholder="Nombre del patrón" />
                   </label>
                   <label className="form-field" style={{ margin: 0 }}>
                     <span>Marca Patrón</span>
-                    <input value={patronMarca} onChange={e => setPatronMarca(e.target.value)} />
+                    <input value={patronMarca} onChange={e => setPatronMarca(e.target.value)} placeholder="Marca" />
                   </label>
                   <label className="form-field" style={{ margin: 0 }}>
                     <span>N.º Certificado Trazabilidad</span>
-                    <input value={patronCertificado} onChange={e => setPatronCertificado(e.target.value)} />
+                    <input value={patronCertificado} onChange={e => setPatronCertificado(e.target.value)} placeholder="N.º certificado" />
                   </label>
                   <label className="form-field" style={{ margin: 0 }}>
                     <span>Fecha Calibración Patrón</span>
@@ -707,114 +813,316 @@ export default function CalibrationModule({
                 </div>
               </div>
 
-              {/* Tabla Interactiva de Medición Metrológica */}
-              <div style={{ marginTop: 14 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <h3 style={{ margin: 0, fontSize: 14 }}>
-                    Tabla de Medición Metrológica — Resultado Global:{' '}
-                    <span style={{ color: estadoCalculado === 'Aprobado' ? '#15803d' : '#b91c1c' }}>
-                      {estadoCalculado.toUpperCase()}
+              {/* SECCIÓN MULTI-VARIABLE: Selector para agregar variables y una tabla de medición por cada variable */}
+              <div
+                style={{
+                  marginTop: 14,
+                  padding: 16,
+                  borderRadius: 14,
+                  background: '#F8FAFC',
+                  border: '1px solid #CBD5E1',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 14,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: 14.5, color: '#0A2540' }}>
+                      2. Variables Metrológicas a Medir ({bloquesCalculados.length}) — Resultado Global:{' '}
+                      <span style={{ color: estadoCalculado === 'Aprobado' ? '#15803d' : '#b91c1c' }}>
+                        {estadoCalculado.toUpperCase()}
+                      </span>
+                    </h3>
+                    <span style={{ fontSize: 12, color: '#64748B' }}>
+                      Selecciona cada variable metrológica que medirás en el equipo (ej. Oximetro BPM + Oximetro SPO2). Cada variable carga su propio MEP, división de escala y tabla de medición.
                     </span>
-                  </h3>
-                  <button
-                    type="button"
-                    className="button button-secondary"
-                    style={{ minHeight: 28, padding: '3px 10px', fontSize: 12 }}
-                    onClick={() =>
-                      setPuntosInput(prev => [...prev, { nominal: 100, toma1: 100, toma2: 100, toma3: 100 }])
-                    }
-                  >
-                    <Plus size={13} /> Agregar punto nominal
-                  </button>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <select
+                      value={variableToAdd}
+                      onChange={e => {
+                        const val = e.target.value
+                        setVariableToAdd(val)
+                        if (val) addVariableByName(val)
+                      }}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: 8,
+                        border: '1px solid #007DFC',
+                        fontSize: 12.5,
+                        background: '#FFFFFF',
+                        minWidth: 280,
+                      }}
+                    >
+                      <option value="">+ Seleccionar y agregar variable metrológica...</option>
+                      {variables.map(v => (
+                        <option key={text(v, 'id')} value={text(v, 'variable')}>
+                          {text(v, 'variable')} (Rango: {text(v, 'rango_calibracion')} | MEP: ±{text(v, 'mep')} | Div: {text(v, 'division_escala')})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                <div className="table-scroll">
-                  <table className="records-table">
-                    <thead>
-                      <tr>
-                        <th>Status</th>
-                        <th>Nominal</th>
-                        <th>Toma 1</th>
-                        <th>Toma 2</th>
-                        <th>Toma 3</th>
-                        <th>Suma</th>
-                        <th>Promedio</th>
-                        <th>Error</th>
-                        <th>Desviación</th>
-                        <th>Quitar</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {puntosInput.map((pt, idx) => {
-                        const calc = medicionesCalculadas[idx]
-                        return (
-                          <tr key={idx}>
-                            <td>
-                              <span
-                                style={{
-                                  padding: '2px 8px',
-                                  borderRadius: 99,
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  background: calc.aprobado ? '#dcfce7' : '#fee2e2',
-                                  color: calc.aprobado ? '#15803d' : '#b91c1c',
-                                }}
-                              >
-                                {calc.aprobado ? 'Green' : 'Red'}
-                              </span>
-                            </td>
-                            <td>
-                              <input
-                                type="number"
-                                step="any"
-                                value={pt.nominal}
-                                onChange={e => {
-                                  const val = Number(e.target.value)
-                                  setPuntosInput(prev => prev.map((x, i) => (i === idx ? { ...x, nominal: val } : x)))
-                                }}
-                                style={{ width: 78, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 5 }}
-                              />
-                            </td>
-                            {(['toma1', 'toma2', 'toma3'] as const).map(field => (
-                              <td key={field}>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  value={pt[field]}
-                                  onChange={e => {
-                                    const val = Number(e.target.value)
-                                    setPuntosInput(prev =>
-                                      prev.map((x, i) => (i === idx ? { ...x, [field]: val } : x)),
-                                    )
-                                  }}
-                                  style={{ width: 78, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 5 }}
-                                />
-                              </td>
-                            ))}
-                            <td>{calc.suma.toFixed(2)}</td>
-                            <td><strong>{calc.promedio.toFixed(2)}</strong></td>
-                            <td style={{ fontWeight: 700, color: calc.aprobado ? '#15803d' : '#b91c1c' }}>
-                              {calc.error.toFixed(2)} (MEP ±{mep})
-                            </td>
-                            <td>{calc.desviacion.toFixed(2)}</td>
-                            <td>
-                              {puntosInput.length > 1 && (
-                                <button
-                                  type="button"
-                                  className="button button-secondary"
-                                  style={{ minHeight: 26, padding: '2px 6px', color: '#b91c1c' }}
-                                  onClick={() => setPuntosInput(prev => prev.filter((_, i) => i !== idx))}
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                {bloquesCalculados.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '18px 14px',
+                      borderRadius: 10,
+                      background: '#FFFFFF',
+                      border: '1px dashed #94A3B8',
+                      textAlign: 'center',
+                      color: '#64748B',
+                      fontSize: 12.5,
+                    }}
+                  >
+                    No has seleccionado variables aún. Elige una o varias variables en el selector superior para desplegar sus tablas de medición.
+                  </div>
+                ) : (
+                  bloquesCalculados.map((block, bIdx) => (
+                    <div
+                      key={block.blockId}
+                      style={{
+                        background: '#FFFFFF',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: 12,
+                        padding: 14,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}
+                    >
+                      {/* Cabecera de la Variable con su Rango, MEP y División de Escala propios */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: 10,
+                          paddingBottom: 10,
+                          borderBottom: '1px solid #E2E8F0',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                          <span
+                            style={{
+                              padding: '3px 9px',
+                              borderRadius: 99,
+                              background: '#EBFEFF',
+                              color: '#007DFC',
+                              fontWeight: 800,
+                              fontSize: 11.5,
+                              border: '1px solid #13D3F7',
+                            }}
+                          >
+                            Variable {bIdx + 1}
+                          </span>
+                          <strong style={{ fontSize: 14, color: '#0A2540' }}>
+                            {block.variable} {block.unidad ? `(${block.unidad})` : ''}
+                          </strong>
+                          <span style={{ fontSize: 12, color: '#64748B' }}>
+                            Rango Medición: <strong>{block.rangoMedicion}</strong> · Rango Calibración:{' '}
+                            <strong>{block.rangoCalibracion}</strong>
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, color: '#0A2540' }}>
+                            MEP (±):
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={block.mep}
+                              onChange={e => {
+                                const val = Number(e.target.value)
+                                setVariableBlocks(prev =>
+                                  prev.map((item, i) => (i === bIdx ? { ...item, mep: val } : item)),
+                                )
+                              }}
+                              style={{ width: 68, padding: '3px 6px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12 }}
+                            />
+                          </label>
+
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, color: '#0A2540' }}>
+                            Div. Escala:
+                            <input
+                              type="number"
+                              step="0.001"
+                              value={block.divisionEscala}
+                              onChange={e => {
+                                const val = Number(e.target.value)
+                                setVariableBlocks(prev =>
+                                  prev.map((item, i) => (i === bIdx ? { ...item, divisionEscala: val } : item)),
+                                )
+                              }}
+                              style={{ width: 68, padding: '3px 6px', borderRadius: 6, border: '1px solid #CBD5E1', fontSize: 12 }}
+                            />
+                          </label>
+
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5 }}
+                            onClick={() =>
+                              setVariableBlocks(prev =>
+                                prev.map((item, i) =>
+                                  i === bIdx
+                                    ? {
+                                        ...item,
+                                        puntosInput: [
+                                          ...item.puntosInput,
+                                          { nominal: 100, toma1: 100, toma2: 100, toma3: 100 },
+                                        ],
+                                      }
+                                    : item,
+                                ),
+                              )
+                            }
+                          >
+                            <Plus size={13} /> Punto nominal
+                          </button>
+
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            title="Quitar esta variable de la medición"
+                            style={{ minHeight: 28, padding: '3px 8px', fontSize: 11.5, color: '#B91C1C' }}
+                            onClick={() =>
+                              setVariableBlocks(prev => prev.filter((_, i) => i !== bIdx))
+                            }
+                          >
+                            <Trash2 size={13} /> Quitar variable
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Tabla de Medición de esta Variable */}
+                      <div className="table-scroll">
+                        <table className="records-table" style={{ margin: 0 }}>
+                          <thead>
+                            <tr>
+                              <th>Status</th>
+                              <th>Nominal</th>
+                              <th>Toma 1</th>
+                              <th>Toma 2</th>
+                              <th>Toma 3</th>
+                              <th>Suma</th>
+                              <th>Promedio</th>
+                              <th>Error (vs MEP ±{block.mep})</th>
+                              <th>Desviación</th>
+                              <th>Quitar</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {block.puntosInput.map((pt, pIdx) => {
+                              const calc = block.puntosCalc[pIdx]
+                              return (
+                                <tr key={pIdx}>
+                                  <td>
+                                    <span
+                                      style={{
+                                        padding: '2px 8px',
+                                        borderRadius: 99,
+                                        fontSize: 11,
+                                        fontWeight: 700,
+                                        background: calc.aprobado ? '#dcfce7' : '#fee2e2',
+                                        color: calc.aprobado ? '#15803d' : '#b91c1c',
+                                      }}
+                                    >
+                                      {calc.aprobado ? 'Aprobado' : 'No cumple'}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      value={pt.nominal}
+                                      onChange={e => {
+                                        const val = Number(e.target.value)
+                                        setVariableBlocks(prev =>
+                                          prev.map((item, i) =>
+                                            i === bIdx
+                                              ? {
+                                                  ...item,
+                                                  puntosInput: item.puntosInput.map((p, j) =>
+                                                    j === pIdx ? { ...p, nominal: val } : p,
+                                                  ),
+                                                }
+                                              : item,
+                                          ),
+                                        )
+                                      }}
+                                      style={{ width: 78, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 5 }}
+                                    />
+                                  </td>
+                                  {(['toma1', 'toma2', 'toma3'] as const).map(field => (
+                                    <td key={field}>
+                                      <input
+                                        type="number"
+                                        step="any"
+                                        value={pt[field]}
+                                        onChange={e => {
+                                          const val = Number(e.target.value)
+                                          setVariableBlocks(prev =>
+                                            prev.map((item, i) =>
+                                              i === bIdx
+                                                ? {
+                                                    ...item,
+                                                    puntosInput: item.puntosInput.map((p, j) =>
+                                                      j === pIdx ? { ...p, [field]: val } : p,
+                                                    ),
+                                                  }
+                                                : item,
+                                            ),
+                                          )
+                                        }}
+                                        style={{ width: 78, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 5 }}
+                                      />
+                                    </td>
+                                  ))}
+                                  <td>{calc.suma.toFixed(2)}</td>
+                                  <td>
+                                    <strong>{calc.promedio.toFixed(2)}</strong>
+                                  </td>
+                                  <td style={{ fontWeight: 700, color: calc.aprobado ? '#15803d' : '#b91c1c' }}>
+                                    {calc.error.toFixed(2)} (MEP ±{block.mep})
+                                  </td>
+                                  <td>{calc.desviacion.toFixed(2)}</td>
+                                  <td>
+                                    {block.puntosInput.length > 1 && (
+                                      <button
+                                        type="button"
+                                        className="button button-secondary"
+                                        style={{ minHeight: 26, padding: '2px 6px', color: '#b91c1c' }}
+                                        onClick={() =>
+                                          setVariableBlocks(prev =>
+                                            prev.map((item, i) =>
+                                              i === bIdx
+                                                ? {
+                                                    ...item,
+                                                    puntosInput: item.puntosInput.filter((_, j) => j !== pIdx),
+                                                  }
+                                                : item,
+                                            ),
+                                          )
+                                        }
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginTop: 12 }}>
