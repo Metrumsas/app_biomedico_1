@@ -156,8 +156,8 @@ export default function ScheduleModule({
 
   const dayItems = selectedDay ? dayMap[selectedDay] ?? [] : []
 
-  // Equipos evaluados y ordenados: 1) Sin mantenimiento, 2) Vencidos, 3) Próximos 15 días, 4) Próximos (>15 días)
-  const evaluatedQueue = programables
+  // Equipos evaluados completos para el panel lateral de prioridades
+  const allEvaluated = programables
     .filter(matchesSearch)
     .map(eq => ({
       eq,
@@ -174,10 +174,20 @@ export default function ScheduleModule({
   // Prioridades para el costado derecho del calendario:
   // - Sin mantenimiento o vencidos (rank 1 y 2)
   // - Próximos a vencer en 15 días (rank 3)
-  const urgentesSinMantOVencidos = evaluatedQueue.filter(
+  const urgentesSinMantOVencidos = allEvaluated.filter(
     item => item.priority.rank === 1 || item.priority.rank === 2,
   )
-  const urgentesProximos15Dias = evaluatedQueue.filter(item => item.priority.rank === 3)
+  const urgentesProximos15Dias = allEvaluated.filter(item => item.priority.rank === 3)
+
+  // Bloque 2 (Próximos Vencimientos y Prioridades en Cola):
+  // Conserva los equipos sin mantenimiento (rank 1) y los vencidos (rank 2),
+  // y en los programados solo incluye los que tienen vencimiento en el mes actual/seleccionado (calMonth).
+  const currentMonthPrefix = todayStr.slice(0, 7)
+  const evaluatedQueue = allEvaluated.filter(({ eq, priority }) => {
+    if (priority.rank === 1 || priority.rank === 2) return true
+    const prox = text(eq, 'proximo_mantenimiento').trim()
+    return prox.startsWith(calMonth) || prox.startsWith(currentMonthPrefix)
+  })
 
   // Límite de 10 equipos para el Bloque 2 con opción de "Cargar todos"
   const visibleQueue = showAllQueue ? evaluatedQueue : evaluatedQueue.slice(0, 10)
@@ -621,7 +631,7 @@ export default function ScheduleModule({
               Próximos Vencimientos y Prioridades en Cola (Mostrando {visibleQueue.length} de {evaluatedQueue.length})
             </h2>
             <p>
-              Orden de prioridad: 1.º Sin mantenimiento realizado · 2.º Vencidos · 3.º Próximos a vencer cronológicamente.
+              Incluye únicamente: 1.º Sin mantenimiento realizado · 2.º Vencidos · 3.º Programados con vencimiento en el mes ({monthStart.toLocaleDateString('es-CO', { month: 'long', year: 'numeric', timeZone: 'UTC' })}).
             </p>
           </div>
           {evaluatedQueue.length > 10 && (
