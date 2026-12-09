@@ -461,21 +461,28 @@ as $$
 declare
   v_perfil record;
 begin
-  select id, correo, bloqueado, motivo_bloqueo, intentos_fallidos
+  select id, correo, bloqueado, motivo_bloqueo, intentos_fallidos, perfil_completo
     into v_perfil
     from public.perfiles
    where lower(trim(correo)) = lower(trim(coalesce(p_correo, '')))
    limit 1;
 
   if not found then
-    return jsonb_build_object('existe', false, 'bloqueado', false, 'intentos_fallidos', 0);
+    return jsonb_build_object(
+      'existe', false,
+      'bloqueado', false,
+      'motivo_bloqueo', '',
+      'intentos_fallidos', 0,
+      'perfil_completo', true
+    );
   end if;
 
   return jsonb_build_object(
     'existe', true,
-    'bloqueado', v_perfil.bloqueado,
+    'bloqueado', coalesce(v_perfil.bloqueado, false),
     'motivo_bloqueo', coalesce(v_perfil.motivo_bloqueo, ''),
-    'intentos_fallidos', v_perfil.intentos_fallidos
+    'intentos_fallidos', coalesce(v_perfil.intentos_fallidos, 0),
+    'perfil_completo', coalesce(v_perfil.perfil_completo, false)
   );
 end;
 $$;

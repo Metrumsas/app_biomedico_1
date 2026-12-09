@@ -279,6 +279,104 @@ Deno.serve(async req => {
       return jsonResponse({ ok: true })
     }
 
+    // 0.1A ENVIAR ENLACE REAL DE RESTABLECIMIENTO DE CONTRASEÑA Y DESBLOQUEO VÍA SMTP CORPORATIVO
+    if (action === 'request-password-recovery') {
+      const correo = String(body.correo ?? body.email ?? '').trim().toLowerCase()
+      if (!correo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
+        return jsonResponse({ error: 'Ingresa un correo electrónico institucional válido.' }, 400)
+      }
+
+      const { data: profile } = await adminClient
+        .from('perfiles')
+        .select('id, nombre_completo, correo, bloqueado, motivo_bloqueo, perfil_completo')
+        .eq('correo', correo)
+        .maybeSingle()
+
+      if (!profile) {
+        return jsonResponse({ error: 'No existe una cuenta registrada con ese correo electrónico.' }, 404)
+      }
+
+      if (profile.bloqueado && profile.motivo_bloqueo === 'administrador') {
+        return jsonResponse(
+          {
+            error:
+              'Tu cuenta se encuentra suspendida por el administrador del sistema (jonathan@metrumsas.com). Comunícate con la dirección de Ingeniería Biomédica para habilitarla.',
+          },
+          403,
+        )
+      }
+
+      // Si el usuario aún no había completado su activación inicial, le generamos enlace de invitación/activación; si ya estaba activo, de recovery
+      const isPendingActivation = profile.perfil_completo === false
+      const redirectUrl = isPendingActivation ? `${appUrl}/activar-cuenta` : `${appUrl}/restablecer-contrasena`
+
+      const { data: linkData, error: linkErr } = await adminClient.auth.admin.generateLink({
+        type: isPendingActivation ? 'invite' : 'recovery',
+        email: correo,
+        options: { redirectTo: redirectUrl },
+      })
+
+      // Si 'invite' falla porque el usuario ya fue creado en Auth, usamos 'recovery' hacia /activar-cuenta o /restablecer-contrasena
+      let finalLinkData = linkData
+      let linkType: 'invite' | 'recovery' = isPendingActivation ? 'invite' : 'recovery'
+      if (linkErr || !finalLinkData?.properties?.hashed_token) {
+        const retry = await adminClient.auth.admin.generateLink({
+          type: 'recovery',
+          email: correo,
+          options: { redirectTo: redirectUrl },
+        })
+        if (retry.error) throw retry.error
+        finalLinkData = retry.data
+        linkType = 'recovery'
+      }
+
+      const tokenHash = finalLinkData?.properties?.hashed_token
+      const targetPath = isPendingActivation ? '/activar-cuenta' : '/restablecer-contrasena'
+      const actionUrl = tokenHash
+        ? `${appUrl}${targetPath}?token_hash=${encodeURIComponent(tokenHash)}&type=${linkType}`
+        : finalLinkData?.properties?.action_link || redirectUrl
+
+      const htmlRecovery = buildCorporateEmailShell({
+        appUrl,
+        badge: isPendingActivation
+          ? 'ACTIVACIÓN DE CUENTA · INGENIERÍA BIOMÉDICA'
+          : 'SEGURIDAD Y RESTAURACIÓN DE ACCESO',
+        title: isPendingActivation
+          ? 'Completa tu Registro y Activa tu Cuenta'
+          : 'Restablecimiento de Contraseña Institucional',
+        greeting: `Hola, ${profile.nombre_completo || correo}:`,
+        bodyHtml: isPendingActivation
+          ? `
+            <p>Has solicitado un nuevo enlace para completar la activación de tu cuenta en la plataforma de <strong>Ingeniería Biomédica y Metrología</strong> de <strong>González Flórez · Radiología Especializada (Metrum SAS)</strong>.</p>
+            <p>Haz clic en el siguiente botón para registrar tus datos profesionales, firma digital y definir tu contraseña:</p>
+          `
+          : `
+            <p>Recibimos una solicitud para restablecer la contraseña de tu cuenta en la plataforma de <strong>Ingeniería Biomédica y Metrología</strong> de <strong>González Flórez · Radiología Especializada (Metrum SAS)</strong> (y desbloquear tu acceso en caso de intentos fallidos).</p>
+            <p>Haz clic en el siguiente botón para definir tu nueva contraseña segura:</p>
+          `,
+        ctaLabel: isPendingActivation
+          ? 'COMPLETAR MIS DATOS Y ACTIVAR CUENTA'
+          : 'RESTABLECER CONTRASEÑA Y DESBLOQUEAR ACCESO',
+        ctaUrl: actionUrl,
+        footerNote:
+          '<strong>Política de seguridad:</strong> Tu contraseña debe tener mínimo 10 caracteres, incluyendo al menos una letra mayúscula, una minúscula, un número y un símbolo especial. Al guardarla, tu cuenta quedará activa y desbloqueada de inmediato.',
+      })
+
+      const sent = await sendSmtpEmail(
+        correo,
+        isPendingActivation
+          ? 'González Flórez · Ingeniería Biomédica — Enlace para activar tu cuenta'
+          : 'González Flórez · Ingeniería Biomédica — Restablecer contraseña y desbloquear acceso',
+        htmlRecovery,
+      )
+
+      if (!sent) {
+        await adminClient.auth.resetPasswordForEmail(correo, { redirectTo: redirectUrl })
+      }
+
+      return jsonResponse({ ok: true, pending_activation: isPendingActivation })
+    }
+
     // 0.1B RADICAR SOLICITUD DE MANTENIMIENTO (PÚBLICA O INTERNA) + NOTIFICACIONES POR CORREO
     if (action === 'submit-maintenance-request') {
       const sede = String(body.sede ?? 'Principal').trim() || 'Principal'
@@ -822,7 +920,7 @@ Reportar de inmediato al área de Ingeniería Biomédica cualquier mensaje de er
       return jsonResponse({ ok: true, user_id: invitedUserId, activation_url: activationUrl })
     }
 
-    // 3. REENVIAR INVITACIÓN
+    // 3. REENVIAR INVITACIÓN (VÍA SMTP CORPORATIVO CON ENLACE FIRMADO FUNCIONAL)
     if (action === 'resend-invite') {
       const targetId = String(body.userId ?? '').trim()
       const { data: prof } = await adminClient
@@ -832,14 +930,60 @@ Reportar de inmediato al área de Ingeniería Biomédica cualquier mensaje de er
         .single()
       if (!prof) return jsonResponse({ error: 'Usuario no encontrado.' }, 404)
 
+      const email = String(prof.correo).trim().toLowerCase()
+      const nombre = String(prof.nombre_completo || email)
+      const rol = prof.rol === 'ti' ? 'ti' : 'operativa'
+      const rolLabel = rol === 'ti' ? 'TI (Administrador)' : 'Operativa (Ingeniería Biomédica)'
       const redirectUrl = `${appUrl}/activar-cuenta`
-      const { error: invErr } = await adminClient.auth.admin.inviteUserByEmail(prof.correo, {
-        data: { nombre_completo: prof.nombre_completo, rol: prof.rol },
-        redirectTo: redirectUrl,
-      })
-      if (invErr) throw invErr
 
-      return jsonResponse({ ok: true })
+      // Intentar generar link de invitación; si el usuario ya existe en Auth, generar link de recovery que lleve a /activar-cuenta
+      let linkRes = await adminClient.auth.admin.generateLink({
+        type: 'invite',
+        email,
+        options: {
+          data: { nombre_completo: nombre, rol },
+          redirectTo: redirectUrl,
+        },
+      })
+      let tokenType: 'invite' | 'recovery' = 'invite'
+
+      if (linkRes.error || !linkRes.data?.properties?.hashed_token) {
+        linkRes = await adminClient.auth.admin.generateLink({
+          type: 'recovery',
+          email,
+          options: { redirectTo: redirectUrl },
+        })
+        tokenType = 'recovery'
+      }
+
+      const tokenHash = linkRes.data?.properties?.hashed_token
+      const activationUrl = tokenHash
+        ? `${appUrl}/activar-cuenta?token_hash=${encodeURIComponent(tokenHash)}&type=${tokenType}`
+        : linkRes.data?.properties?.action_link || redirectUrl
+
+      const htmlInvite = buildCorporateEmailShell({
+        appUrl,
+        badge: 'INVITACIÓN OFICIAL · PLATAFORMA BIOMÉDICA',
+        title: 'Activación de Cuenta · Ingeniería Biomédica',
+        greeting: `Hola, ${nombre}:`,
+        bodyHtml: `
+          <p>El administrador de <strong>González Flórez · Radiología Especializada (Metrum SAS)</strong> te ha reenviado tu enlace de acceso con el rol de:</p>
+          <p style="margin:14px 0;"><span style="display:inline-block;padding:6px 14px;border-radius:9999px;background-color:#EBFEFF;border:1px solid #13D3F7;color:#007DFC;font-weight:800;font-size:13px;">Rol asignado: ${escapeHtml(rolLabel)}</span></p>
+          <p>Haz clic en el botón inferior para completar tus datos profesionales, tu firma digital y definir tu contraseña de acceso:</p>
+        `,
+        ctaLabel: 'COMPLETAR MIS DATOS Y ACTIVAR CUENTA',
+        ctaUrl: activationUrl,
+        footerNote:
+          'Este enlace es personal y de un solo uso. Al completar el formulario tu cuenta quedará activa de inmediato.',
+      })
+
+      await sendSmtpEmail(
+        email,
+        'González Flórez · Ingeniería Biomédica — Invitación para activar tu cuenta',
+        htmlInvite,
+      )
+
+      return jsonResponse({ ok: true, activation_url: activationUrl })
     }
 
     // 4. CAMBIAR ROL (TI / OPERATIVA)
@@ -879,7 +1023,7 @@ Reportar de inmediato al área de Ingeniería Biomédica cualquier mensaje de er
         .update({
           bloqueado: blocked,
           motivo_bloqueo: blocked ? 'administrador' : null,
-          intentos_fallidos: blocked ? 3 : 0,
+          intentos_fallidos: 0,
           bloqueado_en: blocked ? new Date().toISOString() : null,
           actualizado_en: new Date().toISOString(),
         })

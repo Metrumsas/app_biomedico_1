@@ -5,6 +5,8 @@ import {
   ArrowRight,
   CheckCircle2,
   ChevronLeft,
+  Eye,
+  EyeOff,
   Lock,
   LogIn,
   QrCode,
@@ -511,19 +513,13 @@ function AuthForm({
   const [message, setMessage] = useState('')
   const [lockedAccountEmail, setLockedAccountEmail] = useState('')
   const [passwordDraft, setPasswordDraft] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [firmaActivacion, setFirmaActivacion] = useState('')
 
   const forgot = path === '/recuperar-contrasena'
   const reset = path === '/restablecer-contrasena' || path === '/activar-cuenta'
   const activation = path === '/activar-cuenta'
-
-  function getLocalFailedAttempts(email: string): number {
-    try {
-      return Number(localStorage.getItem(`${LOCAL_LOCKOUT_KEY}${email}`)) || 0
-    } catch {
-      return 0
-    }
-  }
 
   function setLocalFailedAttempts(email: string, count: number) {
     try {
@@ -547,12 +543,14 @@ function AuthForm({
 
       if (forgot) {
         if (!email) throw new Error('Ingresa tu correo electrónico institucional.')
-        const { error: resetErr } = await client.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/restablecer-contrasena`,
+        // Enviar enlace firmado de recuperación o activación directamente por nuestro SMTP corporativo
+        await portalRequest({
+          action: 'request-password-recovery',
+          correo: email,
         })
-        if (resetErr) throw resetErr
+        setLocalFailedAttempts(email, 0)
         setMessage(
-          'Hemos enviado un enlace seguro a tu correo electrónico para restablecer tu contraseña y desbloquear tu cuenta.',
+          'Hemos enviado un enlace oficial a tu correo electrónico para restablecer tu contraseña y desbloquear tu cuenta.',
         )
         return
       }
@@ -628,56 +626,86 @@ function AuthForm({
         return
       }
 
-      // Flujo de Inicio de Sesión Estricto (Correo + Contraseña + Bloqueo al 3.er intento fallido)
+      // Flujo de Inicio de Sesión Estricto: La base de datos es la única fuente de verdad para bloqueos y suspensiones
       const { data: preCheck } = await client.rpc('verificar_estado_acceso', { p_correo: email })
-      const localCount = getLocalFailedAttempts(email)
-      const isAlreadyLocked =
-        (preCheck && typeof preCheck === 'object' && 'bloqueado' in preCheck && Boolean(preCheck.bloqueado)) ||
-        localCount >= 3
+      const checkObj = preCheck && typeof preCheck === 'object' ? (preCheck as Record<string, unknown>) : null
+      const dbBlocked = Boolean(checkObj?.bloqueado)
+      const dbMotivo = String(checkObj?.motivo_bloqueo ?? '').trim()
+      const dbPerfilCompleto = checkObj && 'perfil_completo' in checkObj ? Boolean(checkObj.perfil_completo) : true
 
-      if (isAlreadyLocked) {
+      // Si en la base de datos NO está bloqueado, limpiamos cualquier bloqueo antiguo guardado en localStorage
+      if (!dbBlocked) {
+        setLocalFailedAttempts(email, Number(checkObj?.intentos_fallidos ?? 0))
+      }
+
+      // 1. Verificar si la cuenta fue SUSPENDIDA por el Administrador
+      if (dbBlocked && dbMotivo === 'administrador') {
+        setLockedAccountEmail('')
+        throw new Error(
+          'CUENTA SUSPENDIDA POR EL ADMINISTRADOR: Tu acceso a la plataforma fue suspendido por el administrador del sistema (jonathan@metrumsas.com). Comunícate con la dirección de Ingeniería Biomédica para habilitar nuevamente tu cuenta.',
+        )
+      }
+
+      // 2. Verificar si la cuenta está BLOQUEADA por 3 intentos fallidos de contraseña
+      if (dbBlocked) {
         setLockedAccountEmail(email)
         throw new Error(
-          'ACCESO BLOQUEADO POR SEGURIDAD: Se superó el límite de 3 intentos fallidos. Por seguridad, debes restablecer tu contraseña para desbloquear tu cuenta.',
+          'ACCESO BLOQUEADO POR SEGURIDAD: Se superó el límite de 3 intentos fallidos de contraseña. Haz clic en "Restaurar contraseña ahora para desbloquear cuenta" para recibir un enlace de desbloqueo en tu correo.',
+        )
+      }
+
+      // 3. Verificar si es un usuario invitado que aún no ha activado su cuenta ni creado contraseña
+      if (checkObj?.existe && !dbPerfilCompleto && email !== 'jonathan@metrumsas.com') {
+        setLockedAccountEmail(email)
+        throw new Error(
+          'CUENTA PENDIENTE DE ACTIVACIÓN: Aún no has completado tu registro inicial ni definido tu contraseña. Abre el correo de invitación enviado a tu bandeja o haz clic abajo para recibir un nuevo enlace de activación.',
         )
       }
 
       const { error: signInErr } = await client.auth.signInWithPassword({ email, password })
       if (signInErr) {
-        // Registrar intento fallido en base de datos y respaldo local
-        const nextLocal = localCount + 1
-        setLocalFailedAttempts(email, nextLocal)
-
         const { data: strikeData } = await client.rpc('registrar_intento_fallido', { p_correo: email })
-        const dbLocked =
-          strikeData && typeof strikeData === 'object' && 'bloqueado' in strikeData && Boolean(strikeData.bloqueado)
-        const dbAttempts =
-          strikeData && typeof strikeData === 'object' && 'intentos_fallidos' in strikeData
-            ? Number(strikeData.intentos_fallidos)
-            : nextLocal
-        const effectiveAttempts = Math.max(nextLocal, dbAttempts)
+        const strikeObj = strikeData && typeof strikeData === 'object' ? (strikeData as Record<string, unknown>) : null
+        const strikeBlocked = Boolean(strikeObj?.bloqueado)
+        const strikeMotivo = String(strikeObj?.motivo_bloqueo ?? '').trim()
+        const effectiveAttempts = Number(strikeObj?.intentos_fallidos ?? 1)
 
-        if (dbLocked || effectiveAttempts >= 3) {
+        setLocalFailedAttempts(email, effectiveAttempts)
+
+        if (strikeBlocked && strikeMotivo === 'administrador') {
+          setLockedAccountEmail('')
+          throw new Error(
+            'CUENTA SUSPENDIDA POR EL ADMINISTRADOR: Tu acceso a la plataforma fue suspendido por el administrador del sistema (jonathan@metrumsas.com). Comunícate con la dirección de Ingeniería Biomédica para habilitar nuevamente tu cuenta.',
+          )
+        }
+
+        if (strikeBlocked || effectiveAttempts >= 3) {
           setLockedAccountEmail(email)
-          // Disparar correo corporativo de alerta de bloqueo
           void portalRequest({ action: 'notify-lockout', correo: email }).catch(() => {})
           throw new Error(
-            'Tu cuenta ha sido BLOQUEADA por seguridad tras 3 intentos fallidos de contraseña. Haz clic en "Restaurar contraseña ahora" para recibir un enlace de desbloqueo en tu correo.',
+            'Tu cuenta ha sido BLOQUEADA por seguridad tras 3 intentos fallidos de contraseña. Haz clic en "Restaurar contraseña ahora para desbloquear cuenta" para recibir un enlace en tu correo.',
           )
         }
 
         const restantes = Math.max(0, 3 - effectiveAttempts)
         throw new Error(
-          `Correo o contraseña incorrectos. Intento ${effectiveAttempts} de 3 (${restantes} ${
+          `Contraseña incorrecta. Intento ${effectiveAttempts} de 3 (${restantes} ${
             restantes === 1 ? 'intento restante' : 'intentos restantes'
-          } antes del bloqueo de seguridad).`,
+          } antes del bloqueo de seguridad). Usa el ícono del ojo para verificar la clave escrita.`,
         )
       }
 
-      // Si las credenciales fueron válidas, verificar una vez más que la cuenta no estuviera bloqueada
+      // Si las credenciales fueron válidas, verificar una vez más el estado de la cuenta
       const { data: postCheck } = await client.rpc('verificar_estado_acceso', { p_correo: email })
-      if (postCheck && typeof postCheck === 'object' && 'bloqueado' in postCheck && Boolean(postCheck.bloqueado)) {
+      const postObj = postCheck && typeof postCheck === 'object' ? (postCheck as Record<string, unknown>) : null
+      if (Boolean(postObj?.bloqueado)) {
         await client.auth.signOut()
+        if (String(postObj?.motivo_bloqueo ?? '') === 'administrador') {
+          setLockedAccountEmail('')
+          throw new Error(
+            'CUENTA SUSPENDIDA POR EL ADMINISTRADOR: Tu acceso a la plataforma se encuentra suspendido por el administrador.',
+          )
+        }
         setLockedAccountEmail(email)
         throw new Error(
           'Esta cuenta se encuentra bloqueada por seguridad. Debes restablecer tu contraseña para desbloquear el acceso.',
@@ -816,32 +844,82 @@ function AuthForm({
             )}
 
             {!forgot && (
-              <label className="form-field">
+              <div className="form-field">
                 <span>{reset ? 'Nueva contraseña segura *' : 'Contraseña *'}</span>
-                <input
-                  name="password"
-                  type="password"
-                  value={reset ? passwordDraft : undefined}
-                  onChange={reset ? e => setPasswordDraft(e.target.value) : undefined}
-                  placeholder={reset ? 'Mínimo 10 caracteres con mayúscula, número y símbolo' : 'Ingresa tu contraseña'}
-                  autoComplete={reset ? 'new-password' : 'current-password'}
-                  required
-                />
-              </label>
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <input
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    value={reset ? passwordDraft : undefined}
+                    onChange={reset ? e => setPasswordDraft(e.target.value) : undefined}
+                    placeholder={reset ? 'Mínimo 10 caracteres con mayúscula, número y símbolo' : 'Ingresa tu contraseña'}
+                    autoComplete={reset ? 'new-password' : 'current-password'}
+                    required
+                    style={{ width: '100%', paddingRight: 44 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(prev => !prev)}
+                    title={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
+                    style={{
+                      position: 'absolute',
+                      right: 8,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'transparent',
+                      border: 0,
+                      padding: '4px 6px',
+                      cursor: 'pointer',
+                      color: '#64748B',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
             )}
 
             {reset && (
               <>
-                <label className="form-field">
+                <div className="form-field">
                   <span>Confirmar nueva contraseña *</span>
-                  <input
-                    name="confirmation"
-                    type="password"
-                    placeholder="Repite la contraseña"
-                    autoComplete="new-password"
-                    required
-                  />
-                </label>
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                    <input
+                      name="confirmation"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      placeholder="Repite la contraseña"
+                      autoComplete="new-password"
+                      required
+                      style={{ width: '100%', paddingRight: 44 }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword(prev => !prev)}
+                      title={showConfirmPassword ? 'Ocultar confirmación' : 'Ver confirmación'}
+                      aria-label={showConfirmPassword ? 'Ocultar confirmación' : 'Ver confirmación'}
+                      style={{
+                        position: 'absolute',
+                        right: 8,
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'transparent',
+                        border: 0,
+                        padding: '4px 6px',
+                        cursor: 'pointer',
+                        color: '#64748B',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                </div>
                 <div
                   style={{
                     padding: '12px 14px',
