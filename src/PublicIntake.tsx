@@ -20,7 +20,7 @@ import {
 } from './lib/dashboard-data'
 import type { DataRow } from './lib/dashboard-data'
 import { generarHojaVidaPdf } from './lib/biomedico-pdf'
-import { errorMessage } from './lib/portal-api'
+import { errorMessage, portalRequest } from './lib/portal-api'
 import { ImageLightboxModal } from './lib/ImageLightbox'
 import type { LightboxImage } from './lib/ImageLightbox'
 import { supabase } from './lib/supabase'
@@ -43,7 +43,7 @@ function PublicMaintenanceRequestForm({ onNavigate }: { onNavigate: (path: strin
   const params = new URLSearchParams(window.location.search)
   const prefillCode = params.get('codigo') || ''
   const prefillName = params.get('equipo') || ''
-  const prefillSede = params.get('sede') || 'Principal'
+  const prefillSede = params.get('sede') || ''
   const prefillServicio = params.get('servicio') || ''
   const prefillMarca = params.get('marca') || ''
   const prefillModelo = params.get('modelo') || ''
@@ -51,7 +51,7 @@ function PublicMaintenanceRequestForm({ onNavigate }: { onNavigate: (path: strin
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [radicado, setRadicado] = useState<{ radicado: string; fecha: string; equipo: string } | null>(null)
+  const [radicado, setRadicado] = useState<{ radicado: string; fecha: string; equipo: string; correo?: string } | null>(null)
   const [codigoBusqueda, setCodigoBusqueda] = useState(prefillCode)
   const [sede, setSede] = useState(prefillSede)
   const [servicio, setServicio] = useState(prefillServicio)
@@ -123,24 +123,42 @@ function PublicMaintenanceRequestForm({ onNavigate }: { onNavigate: (path: strin
       }
 
       if (supabase) {
-        const { data, error: rpcErr } = await supabase.rpc('radicar_solicitud_publica', {
-          p_sede: payload.sede,
-          p_servicio: payload.servicio,
-          p_solicitante_nombre: payload.solicitante_nombre,
-          p_solicitante_correo: payload.solicitante_correo,
-          p_solicitante_telefono: payload.solicitante_telefono,
-          p_tipo_solicitud: payload.tipo_solicitud,
-          p_prioridad: payload.prioridad,
-          p_codigo_interno: payload.codigo_interno,
-          p_equipo_nombre: payload.equipo_nombre,
-          p_marca: payload.marca,
-          p_modelo: payload.modelo,
-          p_serie: payload.serie,
-          p_descripcion_falla: payload.descripcion_falla,
-        })
-        if (rpcErr) throw rpcErr
-        const res = data as { radicado: string; fecha: string }
-        setRadicado({ radicado: res.radicado, fecha: res.fecha, equipo: payload.equipo_nombre })
+        try {
+          const res = await portalRequest<{ ok: boolean; radicado: string; fecha: string }>({
+            action: 'submit-maintenance-request',
+            ...payload,
+          })
+          setRadicado({
+            radicado: res.radicado,
+            fecha: res.fecha,
+            equipo: payload.equipo_nombre,
+            correo: payload.solicitante_correo,
+          })
+        } catch {
+          const { data, error: rpcErr } = await supabase.rpc('radicar_solicitud_publica', {
+            p_sede: payload.sede,
+            p_servicio: payload.servicio,
+            p_solicitante_nombre: payload.solicitante_nombre,
+            p_solicitante_correo: payload.solicitante_correo,
+            p_solicitante_telefono: payload.solicitante_telefono,
+            p_tipo_solicitud: payload.tipo_solicitud,
+            p_prioridad: payload.prioridad,
+            p_codigo_interno: payload.codigo_interno,
+            p_equipo_nombre: payload.equipo_nombre,
+            p_marca: payload.marca,
+            p_modelo: payload.modelo,
+            p_serie: payload.serie,
+            p_descripcion_falla: payload.descripcion_falla,
+          })
+          if (rpcErr) throw rpcErr
+          const res = data as { radicado: string; fecha: string }
+          setRadicado({
+            radicado: res.radicado,
+            fecha: res.fecha,
+            equipo: payload.equipo_nombre,
+            correo: payload.solicitante_correo,
+          })
+        }
       } else {
         const genRad = `SOL-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
         const today = new Date().toISOString().slice(0, 10)
@@ -151,7 +169,12 @@ function PublicMaintenanceRequestForm({ onNavigate }: { onNavigate: (path: strin
           ...payload,
           estado: 'Pendiente',
         })
-        setRadicado({ radicado: genRad, fecha: today, equipo: payload.equipo_nombre })
+        setRadicado({
+          radicado: genRad,
+          fecha: today,
+          equipo: payload.equipo_nombre,
+          correo: payload.solicitante_correo,
+        })
       }
     } catch (err) {
       setError(errorMessage(err))
@@ -190,7 +213,7 @@ function PublicMaintenanceRequestForm({ onNavigate }: { onNavigate: (path: strin
             <p>
               Equipo reportado: <strong>{radicado.equipo}</strong> · Fecha: {dateLabel(radicado.fecha)}.
               <br />
-              El ticket ya se encuentra en la bandeja de Ingeniería Biomédica de Metrum SAS para asignación y atención.
+              Se ha enviado confirmación al correo <strong>{radicado.correo || 'del solicitante'}</strong> y se notificó al equipo de Ingeniería Biomédica de Metrum SAS. Recibirás también notificación cuando cambie el estado de tu solicitud.
             </p>
             <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
               <button className="button button-primary" onClick={() => setRadicado(null)}>

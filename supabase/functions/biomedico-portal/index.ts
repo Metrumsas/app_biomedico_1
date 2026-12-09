@@ -279,6 +279,167 @@ Deno.serve(async req => {
       return jsonResponse({ ok: true })
     }
 
+    // 0.1B RADICAR SOLICITUD DE MANTENIMIENTO (PÚBLICA O INTERNA) + NOTIFICACIONES POR CORREO
+    if (action === 'submit-maintenance-request') {
+      const sede = String(body.sede ?? 'Principal').trim() || 'Principal'
+      const servicio = String(body.servicio ?? 'GENERAL').trim().toUpperCase() || 'GENERAL'
+      const solicitanteNombre = String(body.solicitante_nombre ?? '').trim()
+      const solicitanteCorreo = String(body.solicitante_correo ?? '').trim().toLowerCase()
+      const solicitanteTelefono = String(body.solicitante_telefono ?? '').trim()
+      const tipoSolicitud = String(body.tipo_solicitud ?? 'Correctivo').trim() || 'Correctivo'
+      const prioridad = String(body.prioridad ?? 'Media').trim() || 'Media'
+      const codigoInterno = String(body.codigo_interno ?? '').trim()
+      const equipoNombre = String(body.equipo_nombre ?? '').trim().toUpperCase()
+      const marca = String(body.marca ?? '').trim()
+      const modelo = String(body.modelo ?? '').trim()
+      const serie = String(body.serie ?? '').trim()
+      const descripcionFalla = String(body.descripcion_falla ?? '').trim()
+
+      if (solicitanteNombre.length < 3) {
+        return jsonResponse({ error: 'Ingresa el nombre completo del solicitante.' }, 400)
+      }
+      if (!solicitanteCorreo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(solicitanteCorreo)) {
+        return jsonResponse({ error: 'Ingresa un correo electrónico válido del solicitante.' }, 400)
+      }
+      if (!equipoNombre) {
+        return jsonResponse({ error: 'Ingresa el nombre del equipo biomédico.' }, 400)
+      }
+      if (descripcionFalla.length < 5) {
+        return jsonResponse({ error: 'Describe la falla o requerimiento del equipo.' }, 400)
+      }
+
+      const datePart = new Date().toISOString().slice(0, 10).replaceAll('-', '')
+      const randPart = crypto.randomUUID().replaceAll('-', '').slice(0, 5).toUpperCase()
+      const radicado = `SOL-${datePart}-${randPart}`
+      const fechaHoy = new Date().toISOString().slice(0, 10)
+
+      let invId: string | null = null
+      let codigoInv = ''
+      if (codigoInterno) {
+        const { data: eqFound } = await adminClient
+          .from('inventario')
+          .select('id, codigo_inventario')
+          .or(`codigo_interno.ilike.${codigoInterno},codigo_inventario.ilike.${codigoInterno}`)
+          .maybeSingle()
+        if (eqFound) {
+          invId = eqFound.id
+          codigoInv = eqFound.codigo_inventario || ''
+        }
+      }
+
+      const { data: inserted, error: insErr } = await adminClient
+        .from('solicitudes')
+        .insert({
+          radicado,
+          fecha: fechaHoy,
+          institucion: 'Metrum SAS',
+          sede,
+          servicio,
+          solicitante_nombre: solicitanteNombre,
+          solicitante_correo: solicitanteCorreo,
+          solicitante_telefono: solicitanteTelefono,
+          tipo_solicitud: tipoSolicitud,
+          prioridad,
+          inventario_id: invId,
+          codigo_interno: codigoInterno,
+          codigo_inventario: codigoInv,
+          equipo_nombre: equipoNombre,
+          marca,
+          modelo,
+          serie,
+          descripcion_falla: descripcionFalla,
+          estado: 'Pendiente',
+        })
+        .select('*')
+        .single()
+
+      if (insErr) throw insErr
+
+      // 1. Correo de confirmación al usuario solicitante
+      const htmlSolicitante = buildCorporateEmailShell({
+        appUrl,
+        badge: 'CONFIRMACIÓN DE RADICADO · INGENIERÍA BIOMÉDICA',
+        title: `Solicitud de Mantenimiento Radicada (${radicado})`,
+        greeting: `Hola, ${solicitanteNombre}:`,
+        bodyHtml: `
+          <p>Hemos recibido y registrado tu solicitud de mantenimiento biomédico en <strong>González Flórez · Radiología Especializada (Metrum SAS)</strong>. Nuestro equipo técnico atenderá el requerimiento según la prioridad clínica reportada.</p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:14px 0;background-color:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:12px 16px;font-size:13px;color:#0A2540;">
+            <tr><td style="padding:4px 0;"><strong>N.º de Radicado:</strong></td><td style="padding:4px 0;color:#007DFC;font-weight:800;">${escapeHtml(radicado)}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Estado actual:</strong></td><td style="padding:4px 0;"><strong>Pendiente de atención</strong></td></tr>
+            <tr><td style="padding:4px 0;"><strong>Equipo Biomédico:</strong></td><td style="padding:4px 0;">${escapeHtml(equipoNombre)} ${codigoInterno ? `(${escapeHtml(codigoInterno)})` : ''}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Marca / Modelo / Serie:</strong></td><td style="padding:4px 0;">${escapeHtml([marca, modelo, serie].filter(Boolean).join(' · ') || 'No especificado')}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Sede y Servicio:</strong></td><td style="padding:4px 0;">${escapeHtml(sede)} · ${escapeHtml(servicio)}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Tipo y Prioridad:</strong></td><td style="padding:4px 0;">${escapeHtml(tipoSolicitud)} · Prioridad <strong>${escapeHtml(prioridad)}</strong></td></tr>
+            <tr><td style="padding:4px 0;"><strong>Descripción reportada:</strong></td><td style="padding:4px 0;">${escapeHtml(descripcionFalla)}</td></tr>
+          </table>
+          <p>Te enviaremos una notificación automática a este mismo correo cuando el estado de tu solicitud cambie a <strong>En proceso</strong> o <strong>Completa</strong>.</p>
+        `,
+        ctaLabel: 'CONSULTAR PLATAFORMA BIOMÉDICA',
+        ctaUrl: appUrl,
+        footerNote: `Conserve el número de radicado <strong>${escapeHtml(radicado)}</strong> para cualquier seguimiento con el área de Ingeniería Biomédica.`,
+      })
+
+      await sendSmtpEmail(
+        solicitanteCorreo,
+        `González Flórez · Ingeniería Biomédica — Solicitud radicada ${radicado} (${equipoNombre})`,
+        htmlSolicitante,
+      )
+
+      // 2. Correo de alerta al equipo de Ingeniería Biomédica y Calidad
+      const { data: staffRows } = await adminClient
+        .from('perfiles')
+        .select('correo, rol, bloqueado')
+        .eq('bloqueado', false)
+
+      const internalRecipients = new Set<string>([SUPERADMIN_EMAIL, 'calidad@gonzalezflorez.com'])
+      for (const st of staffRows ?? []) {
+        const em = String(st.correo || '').trim().toLowerCase()
+        if (em && (st.rol === 'ti' || st.rol === 'operativa')) {
+          internalRecipients.add(em)
+        }
+      }
+
+      const htmlInternal = buildCorporateEmailShell({
+        appUrl,
+        badge: `NUEVO TICKET DE MANTENIMIENTO · PRIORIDAD ${prioridad.toUpperCase()}`,
+        title: `Nueva Solicitud ${radicado} · ${equipoNombre}`,
+        greeting: 'Equipo de Ingeniería Biomédica y Calidad:',
+        bodyHtml: `
+          <p>Se ha radicado un nuevo reporte técnico en la bandeja de <strong>Solicitudes de Mantenimiento</strong>:</p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:14px 0;background-color:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:12px 16px;font-size:13px;color:#0A2540;">
+            <tr><td style="padding:4px 0;"><strong>Radicado:</strong></td><td style="padding:4px 0;color:#007DFC;font-weight:800;">${escapeHtml(radicado)}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Equipo:</strong></td><td style="padding:4px 0;"><strong>${escapeHtml(equipoNombre)}</strong> ${codigoInterno ? `(${escapeHtml(codigoInterno)})` : ''}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Marca / Modelo / Serie:</strong></td><td style="padding:4px 0;">${escapeHtml([marca, modelo, serie].filter(Boolean).join(' · ') || 'No especificado')}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Ubicación:</strong></td><td style="padding:4px 0;">${escapeHtml(sede)} · ${escapeHtml(servicio)}</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Tipo / Prioridad:</strong></td><td style="padding:4px 0;">${escapeHtml(tipoSolicitud)} · <strong>${escapeHtml(prioridad)}</strong></td></tr>
+            <tr><td style="padding:4px 0;"><strong>Solicitante:</strong></td><td style="padding:4px 0;">${escapeHtml(solicitanteNombre)} (${escapeHtml(solicitanteCorreo)}${solicitanteTelefono ? ` · Tel: ${escapeHtml(solicitanteTelefono)}` : ''})</td></tr>
+            <tr><td style="padding:4px 0;"><strong>Descripción de la falla:</strong></td><td style="padding:4px 0;">${escapeHtml(descripcionFalla)}</td></tr>
+          </table>
+        `,
+        ctaLabel: 'ABRIR BANDEJA DE SOLICITUDES',
+        ctaUrl: appUrl,
+        footerNote: 'Ingresa al módulo de Solicitudes para cambiar el estado a En proceso o generar el Reporte de Servicio.',
+      })
+
+      for (const recipient of internalRecipients) {
+        if (recipient !== solicitanteCorreo) {
+          await sendSmtpEmail(
+            recipient,
+            `González Flórez · Ingeniería Biomédica — Nuevo ticket ${radicado} [${prioridad}] · ${equipoNombre}`,
+            htmlInternal,
+          )
+        }
+      }
+
+      return jsonResponse({
+        ok: true,
+        id: inserted.id,
+        radicado: inserted.radicado,
+        fecha: inserted.fecha,
+        solicitud: inserted,
+      })
+    }
+
     // ========================================================================
     // ACCIONES AUTENTICADAS (VERIFICACIÓN DE SESIÓN)
     // ========================================================================
@@ -424,6 +585,76 @@ ${rutinaProtocolo ? `Actividades del protocolo preventivo: ${rutinaProtocolo}` :
 Reportar de inmediato al área de Ingeniería Biomédica cualquier mensaje de error, calentamiento anormal, ruido inusual, daño en cables/conectores o lecturas inconsistentes, absteniéndose de utilizar el equipo en pacientes hasta su revisión técnica. Esta descripción constituye una guía general institucional y no reemplaza el manual de usuario del fabricante.`
 
       return jsonResponse({ ok: true, generalidades: fallbackText, source: 'fallback' })
+    }
+
+    // 0.3 NOTIFICAR AL SOLICITANTE CAMBIO DE ESTADO DE SU SOLICITUD (Pendiente -> En proceso / Completa)
+    if (action === 'notify-request-status') {
+      const solicitudId = String(body.solicitud_id ?? '').trim()
+      const nuevoEstado = String(body.nuevo_estado ?? '').trim()
+      const respuestaTecnica = String(body.respuesta_tecnica ?? '').trim()
+      const atendidoPor = String(body.atendido_por ?? callerProfile?.correo ?? 'Ingeniería Biomédica').trim()
+
+      if (!solicitudId || !nuevoEstado) {
+        return jsonResponse({ error: 'Datos de solicitud incompletos.' }, 400)
+      }
+
+      const { data: sol, error: solErr } = await adminClient
+        .from('solicitudes')
+        .select('*')
+        .eq('id', solicitudId)
+        .maybeSingle()
+
+      if (solErr || !sol) {
+        return jsonResponse({ error: 'Solicitud no encontrada.' }, 404)
+      }
+
+      const solicitanteCorreo = String(sol.solicitante_correo || '').trim().toLowerCase()
+      const solicitanteNombre = String(sol.solicitante_nombre || 'Colaborador(a)').trim()
+      const radicado = String(sol.radicado || '')
+      const equipoNombre = String(sol.equipo_nombre || 'Equipo Biomédico')
+      const sede = String(sol.sede || 'Principal')
+      const servicio = String(sol.servicio || 'General')
+
+      if (solicitanteCorreo && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(solicitanteCorreo)) {
+        const isCompleta = nuevoEstado === 'Completa'
+        const statusColor = isCompleta ? '#15803D' : '#007DFC'
+        const statusBg = isCompleta ? '#DCFCE7' : '#EBFEFF'
+
+        const htmlStatus = buildCorporateEmailShell({
+          appUrl,
+          badge: `ACTUALIZACIÓN DE TICKET · ${radicado}`,
+          title: isCompleta
+            ? `Solicitud ${radicado} Finalizada / Completa`
+            : `Actualización de Solicitud ${radicado}: ${nuevoEstado}`,
+          greeting: `Hola, ${solicitanteNombre}:`,
+          bodyHtml: `
+            <p>Te informamos que el estado de tu solicitud de mantenimiento biomédico en <strong>González Flórez · Radiología Especializada (Metrum SAS)</strong> ha sido actualizado por el área de Ingeniería Biomédica:</p>
+            <p style="margin:14px 0;"><span style="display:inline-block;padding:6px 14px;border-radius:9999px;background-color:${statusBg};border:1px solid ${statusColor};color:${statusColor};font-weight:800;font-size:13px;">Nuevo estado: ${escapeHtml(nuevoEstado)}</span></p>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:14px 0;background-color:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:12px 16px;font-size:13px;color:#0A2540;">
+              <tr><td style="padding:4px 0;"><strong>N.º de Radicado:</strong></td><td style="padding:4px 0;color:#007DFC;font-weight:800;">${escapeHtml(radicado)}</td></tr>
+              <tr><td style="padding:4px 0;"><strong>Equipo Biomédico:</strong></td><td style="padding:4px 0;"><strong>${escapeHtml(equipoNombre)}</strong> ${sol.codigo_interno ? `(${escapeHtml(String(sol.codigo_interno))})` : ''}</td></tr>
+              <tr><td style="padding:4px 0;"><strong>Sede y Servicio:</strong></td><td style="padding:4px 0;">${escapeHtml(sede)} · ${escapeHtml(servicio)}</td></tr>
+              <tr><td style="padding:4px 0;"><strong>Atendido por:</strong></td><td style="padding:4px 0;">${escapeHtml(atendidoPor)}</td></tr>
+              ${
+                respuestaTecnica
+                  ? `<tr><td style="padding:4px 0;"><strong>Observación / Respuesta técnica:</strong></td><td style="padding:4px 0;">${escapeHtml(respuestaTecnica)}</td></tr>`
+                  : ''
+              }
+            </table>
+          `,
+          ctaLabel: 'IR A LA PLATAFORMA BIOMÉDICA',
+          ctaUrl: appUrl,
+          footerNote: `Notificación automática generada para el radicado <strong>${escapeHtml(radicado)}</strong>.`,
+        })
+
+        await sendSmtpEmail(
+          solicitanteCorreo,
+          `González Flórez · Ingeniería Biomédica — Estado de solicitud ${radicado}: ${nuevoEstado}`,
+          htmlStatus,
+        )
+      }
+
+      return jsonResponse({ ok: true })
     }
 
     const isSuperAdmin =

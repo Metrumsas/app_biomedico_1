@@ -10,16 +10,20 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Trash2,
   Upload,
   Wrench,
   X,
 } from 'lucide-react'
+import { NOMBRES_EQUIPOS_CATALOGO } from './lib/catalogs'
 import {
   dateLabel,
   deleteRecord,
   extractSedesList,
+  extractServiciosList,
+  normalizeGroupText,
   saveRecord,
   text,
   uploadBiomedicoFile,
@@ -54,8 +58,50 @@ export function RequestsModule({
   const [estadoFiltro, setEstadoFiltro] = useState('Todos')
   const [modalOpen, setModalOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [codigoBusqueda, setCodigoBusqueda] = useState('')
+  const [equipoNombre, setEquipoNombre] = useState('')
+  const [sede, setSede] = useState('')
+  const [servicio, setServicio] = useState('')
+  const [marca, setMarca] = useState('')
+  const [modelo, setModelo] = useState('')
+  const [serie, setSerie] = useState('')
 
   const sedesList = extractSedesList(data)
+  const serviciosList = extractServiciosList(data, sede)
+
+  function openNewModal() {
+    setFormError('')
+    setCodigoBusqueda('')
+    setEquipoNombre('')
+    setSede('')
+    setServicio('')
+    setMarca('')
+    setModelo('')
+    setSerie('')
+    setModalOpen(true)
+  }
+
+  function autocompletarPorCodigoInterno() {
+    const code = codigoBusqueda.trim()
+    if (!code) return
+    setFormError('')
+    const found = data.inventario.rows.find(
+      r =>
+        text(r, 'codigo_interno').toLowerCase() === code.toLowerCase() ||
+        text(r, 'codigo_inventario').toLowerCase() === code.toLowerCase(),
+    )
+    if (found) {
+      setEquipoNombre(text(found, 'nombre'))
+      setSede(text(found, 'sede'))
+      setServicio(text(found, 'servicio'))
+      setMarca(text(found, 'marca'))
+      setModelo(text(found, 'modelo'))
+      setSerie(text(found, 'serie'))
+    } else {
+      setFormError('No se encontró un equipo con ese código en el inventario, pero puedes diligenciar los datos manualmente.')
+    }
+  }
 
   const rows = data.solicitudes.rows.filter(s => {
     if (estadoFiltro !== 'Todos' && text(s, 'estado') !== estadoFiltro) return false
@@ -72,15 +118,29 @@ export function RequestsModule({
   })
 
   async function cambiarEstado(sol: DataRow, nuevoEstado: string) {
+    const solId = text(sol, 'id')
+    const atendidoPor = user.nombre_completo || user.correo
     await saveRecord(
       'solicitudes',
       {
         estado: nuevoEstado,
-        atendido_por: user.nombre_completo || user.correo,
+        atendido_por: atendidoPor,
         cerrado_en: nuevoEstado === 'Completa' ? new Date().toISOString() : null,
       },
-      text(sol, 'id'),
+      solId,
     )
+    if (supabase) {
+      try {
+        await portalRequest({
+          action: 'notify-request-status',
+          solicitud_id: solId,
+          nuevo_estado: nuevoEstado,
+          atendido_por: atendidoPor,
+        })
+      } catch {
+        // Ignorar error de correo secundario si el estado ya se actualizó
+      }
+    }
     onRefresh()
   }
 
@@ -88,28 +148,43 @@ export function RequestsModule({
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     setBusy(true)
+    setFormError('')
     try {
-      const rad = `SOL-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
-      await saveRecord('solicitudes', {
-        radicado: rad,
-        fecha: new Date().toISOString().slice(0, 10),
-        institucion: 'Metrum SAS',
-        sede: String(form.get('sede') ?? 'Principal'),
-        servicio: String(form.get('servicio') ?? ''),
-        solicitante_nombre: String(form.get('solicitante_nombre') ?? user.nombre_completo ?? ''),
-        solicitante_correo: String(form.get('solicitante_correo') ?? user.correo),
-        solicitante_telefono: String(form.get('solicitante_telefono') ?? ''),
-        tipo_solicitud: String(form.get('tipo_solicitud') ?? 'Correctivo'),
-        prioridad: String(form.get('prioridad') ?? 'Media'),
-        codigo_interno: String(form.get('codigo_interno') ?? ''),
-        equipo_nombre: String(form.get('equipo_nombre') ?? ''),
-        descripcion_falla: String(form.get('descripcion_falla') ?? ''),
-        estado: 'Pendiente',
-      })
+      const payload = {
+        sede: String(form.get('sede') ?? sede).trim(),
+        servicio: normalizeGroupText(String(form.get('servicio') ?? servicio)),
+        solicitante_nombre: String(form.get('solicitante_nombre') ?? user.nombre_completo ?? '').trim(),
+        solicitante_correo: String(form.get('solicitante_correo') ?? user.correo).trim(),
+        solicitante_telefono: String(form.get('solicitante_telefono') ?? user.telefono ?? '').trim(),
+        tipo_solicitud: String(form.get('tipo_solicitud') ?? 'Correctivo').trim(),
+        prioridad: String(form.get('prioridad') ?? 'Media').trim(),
+        codigo_interno: codigoBusqueda.trim(),
+        equipo_nombre: normalizeGroupText(equipoNombre.trim() || String(form.get('equipo_nombre') ?? '')),
+        marca: marca.trim(),
+        modelo: modelo.trim(),
+        serie: serie.trim(),
+        descripcion_falla: String(form.get('descripcion_falla') ?? '').trim(),
+      }
+
+      if (supabase) {
+        await portalRequest({
+          action: 'submit-maintenance-request',
+          ...payload,
+        })
+      } else {
+        const rad = `SOL-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+        await saveRecord('solicitudes', {
+          radicado: rad,
+          fecha: new Date().toISOString().slice(0, 10),
+          institucion: 'Metrum SAS',
+          ...payload,
+          estado: 'Pendiente',
+        })
+      }
       setModalOpen(false)
       onRefresh()
     } catch (err) {
-      alert(errorMessage(err))
+      setFormError(errorMessage(err))
     } finally {
       setBusy(false)
     }
@@ -144,7 +219,7 @@ export function RequestsModule({
               {st}
             </button>
           ))}
-          <button className="button button-primary" onClick={() => setModalOpen(true)}>
+          <button className="button button-primary" onClick={openNewModal}>
             <Plus size={15} /> Radicar Solicitud
           </button>
         </div>
@@ -246,21 +321,68 @@ export function RequestsModule({
 
       {modalOpen && (
         <div className="record-dialog-backdrop" role="dialog" aria-modal="true">
-          <div className="record-dialog" style={{ maxWidth: 640, width: '95%' }}>
+          <div className="record-dialog" style={{ maxWidth: 740, width: '95%' }}>
             <header className="record-dialog-header">
-              <h2>Radicar Solicitud Interna de Mantenimiento</h2>
+              <div>
+                <h2>Formulario de Reporte Técnico / Solicitud de Mantenimiento</h2>
+                <p>
+                  Si tienes el código interno o etiqueta QR del equipo (ej. GF-2026-0001-... o EB-1), ingrésalo para autocompletar los datos.
+                </p>
+              </div>
               <button type="button" className="icon-button" onClick={() => setModalOpen(false)}>
                 <X size={18} />
               </button>
             </header>
-            <form onSubmit={handleCreateInternal} className="record-dialog-body">
+            <form
+              onSubmit={handleCreateInternal}
+              className="record-dialog-body"
+              style={{ maxHeight: '80vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}
+            >
+              {formError && <div className="portal-error">{formError}</div>}
+
+              <h3 style={{ margin: 0, fontSize: 13.5, color: '#007DFC', borderBottom: '1px solid #e2e8f0', paddingBottom: 6 }}>
+                1. Identificación del Equipo (Opcional por Código QR / Activo)
+              </h3>
+
+              <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
+                <label className="form-field" style={{ flex: 1, margin: 0 }}>
+                  <span>Código Interno o N.º de Inventario (Ej. GF-2026-0001-1ONB, EB-1)</span>
+                  <input
+                    value={codigoBusqueda}
+                    onChange={e => setCodigoBusqueda(e.target.value)}
+                    placeholder="Ingresa el código si lo conoces"
+                  />
+                </label>
+                <button type="button" className="button button-secondary" onClick={autocompletarPorCodigoInterno}>
+                  <Search size={15} /> Buscar equipo
+                </button>
+              </div>
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <label className="form-field">
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Nombre del equipo biomédico *</span>
+                  <input
+                    name="equipo_nombre"
+                    list="catalogo-equipos-interno"
+                    value={equipoNombre}
+                    onChange={e => setEquipoNombre(e.target.value)}
+                    placeholder="Ej. Monitor de signos vitales, Báscula..."
+                    required
+                  />
+                  <datalist id="catalogo-equipos-interno">
+                    {NOMBRES_EQUIPOS_CATALOGO.map(item => (
+                      <option key={item} value={item} />
+                    ))}
+                  </datalist>
+                </label>
+                <label className="form-field" style={{ margin: 0 }}>
                   <span>Sede *</span>
                   <input
                     name="sede"
                     list="sedes-req-list"
-                    placeholder="Sede o área clínica"
+                    value={sede}
+                    onChange={e => setSede(e.target.value)}
+                    placeholder="Escribe o selecciona la sede..."
                     required
                   />
                   <datalist id="sedes-req-list">
@@ -269,54 +391,102 @@ export function RequestsModule({
                     ))}
                   </datalist>
                 </label>
-                <label className="form-field">
-                  <span>Servicio / Consultorio *</span>
-                  <input name="servicio" required placeholder="Ej. Cirugía, Consultorio 2..." />
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Servicio / Consultorio / Área *</span>
+                  <input
+                    name="servicio"
+                    list="servicios-req-list"
+                    value={servicio}
+                    onChange={e => setServicio(normalizeGroupText(e.target.value))}
+                    placeholder="Ej. Consultorio 301, Cirugía, Laboratorio..."
+                    required
+                  />
+                  <datalist id="servicios-req-list">
+                    {serviciosList.map(srv => (
+                      <option key={srv} value={srv} />
+                    ))}
+                  </datalist>
                 </label>
-                <label className="form-field">
-                  <span>Equipo Biomédico *</span>
-                  <input name="equipo_nombre" required placeholder="Nombre del equipo" />
-                </label>
-                <label className="form-field">
-                  <span>Código Interno (Opcional)</span>
-                  <input name="codigo_interno" placeholder="Ej. EB-10" />
-                </label>
-                <label className="form-field">
-                  <span>Tipo de Solicitud</span>
-                  <select name="tipo_solicitud" defaultValue="Correctivo">
-                    <option value="Correctivo">Correctivo</option>
-                    <option value="Diagnostico">Diagnóstico</option>
-                    <option value="Preventivo">Preventivo</option>
-                  </select>
-                </label>
-                <label className="form-field">
-                  <span>Prioridad</span>
-                  <select name="prioridad" defaultValue="Media">
-                    <option value="Baja">Baja</option>
-                    <option value="Media">Media</option>
-                    <option value="Alta">Alta</option>
-                    <option value="Crítica">Crítica</option>
-                  </select>
-                </label>
-                <label className="form-field">
-                  <span>Solicitante *</span>
-                  <input name="solicitante_nombre" defaultValue={user.nombre_completo || ''} required />
-                </label>
-                <label className="form-field">
-                  <span>Correo *</span>
-                  <input name="solicitante_correo" defaultValue={user.correo} required />
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Marca / Modelo / Serie</span>
+                  <input
+                    value={[marca, modelo, serie].filter(Boolean).join(' · ')}
+                    onChange={e => setMarca(e.target.value)}
+                    placeholder="Opcional"
+                  />
                 </label>
               </div>
-              <label className="form-field" style={{ marginTop: 10 }}>
-                <span>Descripción de la falla *</span>
-                <textarea name="descripcion_falla" rows={3} required />
+
+              <h3 style={{ margin: '4px 0 0', fontSize: 13.5, color: '#007DFC', borderBottom: '1px solid #e2e8f0', paddingBottom: 6 }}>
+                2. Datos del Solicitante y Detalle de la Falla
+              </h3>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Nombres y Apellidos *</span>
+                  <input
+                    name="solicitante_nombre"
+                    defaultValue={user.nombre_completo || ''}
+                    placeholder="Nombre de quien reporta"
+                    required
+                  />
+                </label>
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Correo electrónico *</span>
+                  <input
+                    name="solicitante_correo"
+                    type="email"
+                    defaultValue={user.correo}
+                    placeholder="correo@entidad.com"
+                    required
+                  />
+                </label>
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Teléfono / Extensión</span>
+                  <input
+                    name="solicitante_telefono"
+                    defaultValue={user.telefono || ''}
+                    placeholder="Ej. 3180000000"
+                  />
+                </label>
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Tipo de solicitud *</span>
+                  <select name="tipo_solicitud" defaultValue="" required>
+                    <option value="">-- Seleccionar --</option>
+                    <option value="Correctivo">Mantenimiento Correctivo (Falla)</option>
+                    <option value="Diagnostico">Diagnóstico Técnico</option>
+                    <option value="Preventivo">Solicitud de Preventivo</option>
+                    <option value="Instalacion">Instalación / Traslado</option>
+                  </select>
+                </label>
+                <label className="form-field" style={{ margin: 0 }}>
+                  <span>Prioridad Clínica *</span>
+                  <select name="prioridad" defaultValue="" required>
+                    <option value="">-- Seleccionar --</option>
+                    <option value="Baja">Baja (No detiene el servicio)</option>
+                    <option value="Media">Media (Requiere revisión pronta)</option>
+                    <option value="Alta">Alta (Equipo crítico con falla parcial)</option>
+                    <option value="Crítica">Crítica (Equipo fuera de servicio en área crítica)</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="form-field" style={{ margin: 0 }}>
+                <span>Descripción detallada de la falla o solicitud *</span>
+                <textarea
+                  name="descripcion_falla"
+                  rows={4}
+                  placeholder="Describe qué ocurre con el equipo, mensajes de error o daño presentado..."
+                  required
+                />
               </label>
-              <footer className="record-dialog-footer" style={{ marginTop: 14 }}>
+
+              <footer className="record-dialog-footer" style={{ marginTop: 4 }}>
                 <button type="button" className="button button-secondary" onClick={() => setModalOpen(false)}>
                   Cancelar
                 </button>
                 <button type="submit" className="button button-primary" disabled={busy}>
-                  Guardar Solicitud
+                  <Wrench size={15} /> {busy ? 'Radicando solicitud…' : 'Radicar Solicitud de Mantenimiento'}
                 </button>
               </footer>
             </form>

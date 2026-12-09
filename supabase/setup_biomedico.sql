@@ -714,7 +714,7 @@ begin
     raise exception 'Describe la falla o requerimiento del equipo.';
   end if;
 
-  v_radicado := 'SOL-' || to_char(now(), 'YYYYMMDD') || '-' || upper(substr(encode(gen_random_bytes(3), 'hex'), 1, 5));
+  v_radicado := 'SOL-' || to_char(now(), 'YYYYMMDD') || '-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 5));
 
   if trim(coalesce(p_codigo_interno, '')) <> '' then
     select id into v_inv_id
