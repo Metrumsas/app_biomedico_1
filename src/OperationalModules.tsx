@@ -256,7 +256,9 @@ export function RequestsModule({
                       {text(sol, 'tipo_solicitud')} · Prioridad {text(sol, 'prioridad') || 'Media'}
                     </div>
                   </td>
-                  <td style={{ maxWidth: 320 }}>{text(sol, 'descripcion_falla')}</td>
+                  <td style={{ maxWidth: 320, minWidth: 220, whiteSpace: 'normal', wordBreak: 'break-word' }}>
+                    {text(sol, 'descripcion_falla')}
+                  </td>
                   <td>
                     <div>{text(sol, 'solicitante_nombre')}</div>
                     <div style={{ fontSize: 11, color: '#64748b' }}>{text(sol, 'solicitante_correo')}</div>

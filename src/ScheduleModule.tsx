@@ -879,8 +879,8 @@ export default function ScheduleModule({
                       <strong>{text(eq, 'sede')}</strong>
                       <div style={{ fontSize: 11.5, color: '#475569' }}>{text(eq, 'servicio')}</div>
                     </td>
-                    <td style={{ maxWidth: 340 }}>
-                      <div style={{ fontSize: 12, color: '#0A2540', fontWeight: 600, lineHeight: 1.4 }}>
+                    <td style={{ maxWidth: 320, minWidth: 230, whiteSpace: 'normal', wordBreak: 'break-word' }}>
+                      <div style={{ fontSize: 12, color: '#0A2540', fontWeight: 600, lineHeight: 1.45, whiteSpace: 'normal' }}>
                         {observacionesJustificacion}
                       </div>
                     </td>
