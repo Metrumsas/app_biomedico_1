@@ -29,10 +29,10 @@ import type { Profile } from './lib/portal-api'
 import SignaturePad from './SignaturePad'
 
 type PuntoInput = {
-  nominal: number
-  toma1: number
-  toma2: number
-  toma3: number
+  nominal: string
+  toma1: string
+  toma2: string
+  toma3: string
 }
 
 type VariableMedicionBloque = {
@@ -59,10 +59,10 @@ function buildVariableBlock(varRow: DataRow): VariableMedicionBloque {
     mep: Number(varRow.mep) || 1.0,
     divisionEscala: Number(varRow.division_escala) || 0.1,
     puntosInput: pts.map(p => ({
-      nominal: Number(p),
-      toma1: Number(p),
-      toma2: Number(p),
-      toma3: Number(p),
+      nominal: String(p),
+      toma1: '',
+      toma2: '',
+      toma3: '',
     })),
   }
 }
@@ -181,31 +181,57 @@ export default function CalibrationModule({
   }, [preselectedEquipo])
 
   const bloquesCalculados = variableBlocks.map(block => {
-    const puntosCalc: PuntoCalibracionMedido[] = block.puntosInput.map(pt => ({
-      ...calcularPuntoMetrologico(
-        pt.nominal,
-        pt.toma1,
-        pt.toma2,
-        pt.toma3,
-        block.mep,
-        block.divisionEscala,
-      ),
-      variable: block.variable,
-      unidad: block.unidad,
-      rango_medicion: block.rangoMedicion,
-      rango_calibracion: block.rangoCalibracion,
-      division_escala: block.divisionEscala,
-    }))
-    const estadoVariable = estadoGlobalCalibracion(puntosCalc)
+    const puntosEvaluados = block.puntosInput.map(pt => {
+      const isComplete =
+        pt.nominal.trim() !== '' &&
+        pt.toma1.trim() !== '' &&
+        pt.toma2.trim() !== '' &&
+        pt.toma3.trim() !== '' &&
+        Number.isFinite(Number(pt.nominal)) &&
+        Number.isFinite(Number(pt.toma1)) &&
+        Number.isFinite(Number(pt.toma2)) &&
+        Number.isFinite(Number(pt.toma3))
+
+      const calc: PuntoCalibracionMedido = {
+        ...calcularPuntoMetrologico(
+          Number(pt.nominal),
+          Number(pt.toma1),
+          Number(pt.toma2),
+          Number(pt.toma3),
+          block.mep,
+          block.divisionEscala,
+        ),
+        variable: block.variable,
+        unidad: block.unidad,
+        rango_medicion: block.rangoMedicion,
+        rango_calibracion: block.rangoCalibracion,
+        division_escala: block.divisionEscala,
+      }
+
+      return {
+        isComplete,
+        calc,
+      }
+    })
+
+    const todosCompletos = puntosEvaluados.length > 0 && puntosEvaluados.every(p => p.isComplete)
+    const puntosCalc = puntosEvaluados.map(p => p.calc)
+    const estadoVariable = todosCompletos ? estadoGlobalCalibracion(puntosCalc) : 'Pendiente'
+
     return {
       ...block,
+      puntosEvaluados,
       puntosCalc,
+      todosCompletos,
       estadoVariable,
     }
   })
 
+  const todasLasFilasCompletas =
+    bloquesCalculados.length > 0 && bloquesCalculados.every(b => b.todosCompletos)
   const todasLasMediciones: PuntoCalibracionMedido[] = bloquesCalculados.flatMap(b => b.puntosCalc)
-  const estadoCalculado = estadoGlobalCalibracion(todasLasMediciones)
+  const estadoCalculado = todasLasFilasCompletas ? estadoGlobalCalibracion(todasLasMediciones) : 'Aprobado'
+  const estadoGlobalVisual = !todasLasFilasCompletas ? 'PENDIENTE DE LECTURAS' : estadoCalculado.toUpperCase()
 
   const calibraciones = data.calibraciones.rows
   const normalizedQuery = query.trim().toLowerCase()
@@ -238,6 +264,18 @@ export default function CalibrationModule({
       }
       if (bloquesCalculados.length === 0) {
         throw new Error('Agrega al menos una Variable Metrológica para realizar la medición del equipo.')
+      }
+
+      for (const b of bloquesCalculados) {
+        for (let i = 0; i < b.puntosInput.length; i++) {
+          const pt = b.puntosInput[i]
+          const ev = b.puntosEvaluados[i]
+          if (!ev?.isComplete) {
+            throw new Error(
+              `Faltan lecturas en la variable "${b.variable}" (Punto nominal ${pt.nominal || i + 1}). Es obligatorio diligenciar Toma 1, Toma 2 y Toma 3 en cada valor nominal.`,
+            )
+          }
+        }
       }
 
       const numeroCertificado =
@@ -830,12 +868,20 @@ export default function CalibrationModule({
                   <div>
                     <h3 style={{ margin: 0, fontSize: 14.5, color: '#0A2540' }}>
                       2. Variables Metrológicas a Medir ({bloquesCalculados.length}) — Resultado Global:{' '}
-                      <span style={{ color: estadoCalculado === 'Aprobado' ? '#15803d' : '#b91c1c' }}>
-                        {estadoCalculado.toUpperCase()}
+                      <span
+                        style={{
+                          color: !todasLasFilasCompletas
+                            ? '#64748B'
+                            : estadoCalculado === 'Aprobado'
+                              ? '#15803d'
+                              : '#b91c1c',
+                        }}
+                      >
+                        {estadoGlobalVisual}
                       </span>
                     </h3>
                     <span style={{ fontSize: 12, color: '#64748B' }}>
-                      Selecciona cada variable metrológica que medirás en el equipo (ej. Oximetro BPM + Oximetro SPO2). Cada variable carga su propio MEP, división de escala y tabla de medición.
+                      Los valores nominales vienen por defecto según la variable, y las 3 tomas (Toma 1, Toma 2 y Toma 3) inician vacías y son obligatorias en cada punto.
                     </span>
                   </div>
 
@@ -974,7 +1020,7 @@ export default function CalibrationModule({
                                         ...item,
                                         puntosInput: [
                                           ...item.puntosInput,
-                                          { nominal: 100, toma1: 100, toma2: 100, toma3: 100 },
+                                          { nominal: '', toma1: '', toma2: '', toma3: '' },
                                         ],
                                       }
                                     : item,
@@ -1005,10 +1051,10 @@ export default function CalibrationModule({
                           <thead>
                             <tr>
                               <th>Status</th>
-                              <th>Nominal</th>
-                              <th>Toma 1</th>
-                              <th>Toma 2</th>
-                              <th>Toma 3</th>
+                              <th>Nominal *</th>
+                              <th>Toma 1 *</th>
+                              <th>Toma 2 *</th>
+                              <th>Toma 3 *</th>
                               <th>Suma</th>
                               <th>Promedio</th>
                               <th>Error (vs MEP ±{block.mep})</th>
@@ -1018,7 +1064,9 @@ export default function CalibrationModule({
                           </thead>
                           <tbody>
                             {block.puntosInput.map((pt, pIdx) => {
-                              const calc = block.puntosCalc[pIdx]
+                              const ev = block.puntosEvaluados[pIdx]
+                              const calc = ev.calc
+                              const complete = ev.isComplete
                               return (
                                 <tr key={pIdx}>
                                   <td>
@@ -1028,11 +1076,19 @@ export default function CalibrationModule({
                                         borderRadius: 99,
                                         fontSize: 11,
                                         fontWeight: 700,
-                                        background: calc.aprobado ? '#dcfce7' : '#fee2e2',
-                                        color: calc.aprobado ? '#15803d' : '#b91c1c',
+                                        background: !complete
+                                          ? '#F1F5F9'
+                                          : calc.aprobado
+                                            ? '#dcfce7'
+                                            : '#fee2e2',
+                                        color: !complete
+                                          ? '#64748B'
+                                          : calc.aprobado
+                                            ? '#15803d'
+                                            : '#b91c1c',
                                       }}
                                     >
-                                      {calc.aprobado ? 'Aprobado' : 'No cumple'}
+                                      {!complete ? 'Pendiente' : calc.aprobado ? 'Aprobado' : 'No cumple'}
                                     </span>
                                   </td>
                                   <td>
@@ -1040,8 +1096,10 @@ export default function CalibrationModule({
                                       type="number"
                                       step="any"
                                       value={pt.nominal}
+                                      required
+                                      placeholder="Nominal"
                                       onChange={e => {
-                                        const val = Number(e.target.value)
+                                        const val = e.target.value
                                         setVariableBlocks(prev =>
                                           prev.map((item, i) =>
                                             i === bIdx
@@ -1055,17 +1113,19 @@ export default function CalibrationModule({
                                           ),
                                         )
                                       }}
-                                      style={{ width: 78, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 5 }}
+                                      style={{ width: 78, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 5, fontWeight: 700 }}
                                     />
                                   </td>
-                                  {(['toma1', 'toma2', 'toma3'] as const).map(field => (
+                                  {(['toma1', 'toma2', 'toma3'] as const).map((field, tIdx) => (
                                     <td key={field}>
                                       <input
                                         type="number"
                                         step="any"
                                         value={pt[field]}
+                                        required
+                                        placeholder={`Toma ${tIdx + 1}`}
                                         onChange={e => {
-                                          const val = Number(e.target.value)
+                                          const val = e.target.value
                                           setVariableBlocks(prev =>
                                             prev.map((item, i) =>
                                               i === bIdx
@@ -1079,18 +1139,29 @@ export default function CalibrationModule({
                                             ),
                                           )
                                         }}
-                                        style={{ width: 78, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 5 }}
+                                        style={{
+                                          width: 82,
+                                          padding: '4px 6px',
+                                          border: pt[field].trim() === '' ? '1px solid #94A3B8' : '1px solid #007DFC',
+                                          borderRadius: 5,
+                                          background: '#FFFFFF',
+                                        }}
                                       />
                                     </td>
                                   ))}
-                                  <td>{calc.suma.toFixed(2)}</td>
+                                  <td>{complete ? calc.suma.toFixed(2) : '-'}</td>
                                   <td>
-                                    <strong>{calc.promedio.toFixed(2)}</strong>
+                                    <strong>{complete ? calc.promedio.toFixed(2) : '-'}</strong>
                                   </td>
-                                  <td style={{ fontWeight: 700, color: calc.aprobado ? '#15803d' : '#b91c1c' }}>
-                                    {calc.error.toFixed(2)} (MEP ±{block.mep})
+                                  <td
+                                    style={{
+                                      fontWeight: 700,
+                                      color: !complete ? '#64748B' : calc.aprobado ? '#15803d' : '#b91c1c',
+                                    }}
+                                  >
+                                    {complete ? `${calc.error.toFixed(2)} (MEP ±${block.mep})` : `Pendiente (MEP ±${block.mep})`}
                                   </td>
-                                  <td>{calc.desviacion.toFixed(2)}</td>
+                                  <td>{complete ? calc.desviacion.toFixed(2) : '-'}</td>
                                   <td>
                                     {block.puntosInput.length > 1 && (
                                       <button
