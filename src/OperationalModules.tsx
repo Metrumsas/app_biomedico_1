@@ -1147,35 +1147,77 @@ export function CatalogsModule({
     )
   }
 
-  // Modo 'rutinas' (149 Protocolos Preventivos)
+  // Modo 'rutinas' (Protocolos Preventivos)
   const protRows = data.protocolosPreventivos.rows.filter(
-    p => !q || text(p, 'texto_completo').toLowerCase().includes(q),
+    p =>
+      !q ||
+      text(p, 'equipo_tipo').toLowerCase().includes(q) ||
+      text(p, 'rutina').toLowerCase().includes(q) ||
+      text(p, 'texto_completo').toLowerCase().includes(q),
   )
 
-  async function handleAddRutina(e: React.FormEvent<HTMLFormElement>) {
+  function openNewRutina() {
+    setEditingVar(null)
+    setErrorVar('')
+    setModalOpen(true)
+  }
+
+  function openEditRutina(p: DataRow) {
+    setEditingVar(p)
+    setErrorVar('')
+    setModalOpen(true)
+  }
+
+  async function handleSaveRutina(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
-    const eq = String(form.get('equipo_tipo') ?? '').trim().toUpperCase()
-    const rut = String(form.get('rutina') ?? '').trim()
-    await saveRecord('protocolosPreventivos', {
-      equipo_tipo: eq,
-      rutina: rut,
-      texto_completo: `${eq}: ${rut}`,
-    })
-    setModalOpen(false)
-    onRefresh()
+    setBusyVar(true)
+    setErrorVar('')
+    try {
+      const eq = String(form.get('equipo_tipo') ?? '').trim().toUpperCase()
+      const rut = String(form.get('rutina') ?? '').trim()
+      if (!eq || !rut) {
+        throw new Error('Completa el nombre de la familia/equipo y las actividades del protocolo.')
+      }
+      await saveRecord(
+        'protocolosPreventivos',
+        {
+          equipo_tipo: eq,
+          rutina: rut,
+          texto_completo: `${eq}: ${rut}`,
+        },
+        editingVar ? text(editingVar, 'id') : undefined,
+      )
+      setModalOpen(false)
+      setEditingVar(null)
+      onRefresh()
+    } catch (err) {
+      setErrorVar(errorMessage(err))
+    } finally {
+      setBusyVar(false)
+    }
+  }
+
+  async function handleDeleteRutina(p: DataRow) {
+    if (!window.confirm(`¿Eliminar el protocolo preventivo de "${text(p, 'equipo_tipo')}"?`)) return
+    try {
+      await deleteRecord('protocolosPreventivos', text(p, 'id'))
+      onRefresh()
+    } catch (err) {
+      alert(errorMessage(err))
+    }
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <section className="panel" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <section className="panel" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h2 style={{ margin: 0, fontSize: 17 }}>Rutinas y Protocolos de Mantenimiento Preventivo ({protRows.length})</h2>
           <p style={{ margin: '3px 0 0', color: '#64748b', fontSize: 12.5 }}>
             Protocolos técnicos estandarizados por familia de equipo biomédico utilizados al generar reportes de mantenimiento.
           </p>
         </div>
-        <button className="button button-primary" onClick={() => setModalOpen(true)}>
+        <button className="button button-primary" onClick={openNewRutina}>
           <Plus size={15} /> Nuevo Protocolo Preventivo
         </button>
       </section>
@@ -1185,15 +1227,42 @@ export function CatalogsModule({
           <table className="records-table">
             <thead>
               <tr>
-                <th style={{ width: 240 }}>Familia / Tipo de Equipo</th>
+                <th style={{ width: 220 }}>Familia / Tipo de Equipo</th>
                 <th>Actividades de la Rutina Preventiva</th>
+                <th style={{ width: 150 }}>Acciones</th>
               </tr>
             </thead>
             <tbody>
               {protRows.map(p => (
                 <tr key={text(p, 'id')}>
-                  <td><strong>{text(p, 'equipo_tipo')}</strong></td>
-                  <td style={{ whiteSpace: 'normal', lineHeight: 1.55 }}>{text(p, 'rutina')}</td>
+                  <td style={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>
+                    <strong>{text(p, 'equipo_tipo')}</strong>
+                  </td>
+                  <td style={{ whiteSpace: 'normal', wordBreak: 'break-word', lineHeight: 1.55 }}>
+                    {text(p, 'rutina')}
+                  </td>
+                  <td>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        title="Editar rutina preventiva"
+                        style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5 }}
+                        onClick={() => openEditRutina(p)}
+                      >
+                        <Pencil size={13} /> Editar
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        title="Eliminar rutina preventiva"
+                        style={{ minHeight: 28, padding: '3px 8px', fontSize: 11.5, color: '#B91C1C' }}
+                        onClick={() => void handleDeleteRutina(p)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -1203,23 +1272,41 @@ export function CatalogsModule({
 
       {modalOpen && (
         <div className="record-dialog-backdrop" role="dialog" aria-modal="true">
-          <div className="record-dialog" style={{ maxWidth: 600, width: '95%' }}>
+          <div className="record-dialog" style={{ maxWidth: 620, width: '95%' }}>
             <header className="record-dialog-header">
-              <h2>Agregar Protocolo de Mantenimiento Preventivo</h2>
+              <div>
+                <h2>
+                  {editingVar
+                    ? `Editar Protocolo Preventivo · ${text(editingVar, 'equipo_tipo')}`
+                    : 'Agregar Protocolo de Mantenimiento Preventivo'}
+                </h2>
+                <p>Define el nombre de la familia o tipo de equipo y las actividades técnicas de su rutina.</p>
+              </div>
               <button type="button" className="icon-button" onClick={() => setModalOpen(false)}>
                 <X size={18} />
               </button>
             </header>
-            <form onSubmit={handleAddRutina} className="record-dialog-body">
+            <form
+              key={editingVar ? text(editingVar, 'id') : 'new-rutina'}
+              onSubmit={handleSaveRutina}
+              className="record-dialog-body"
+            >
+              {errorVar && <div className="portal-error" style={{ marginBottom: 12 }}>{errorVar}</div>}
               <label className="form-field">
                 <span>Nombre del Equipo / Familia *</span>
-                <input name="equipo_tipo" required placeholder="Ej. DESFIBRILADOR" />
+                <input
+                  name="equipo_tipo"
+                  defaultValue={text(editingVar, 'equipo_tipo')}
+                  required
+                  placeholder="Ej. DESFIBRILADOR"
+                />
               </label>
               <label className="form-field" style={{ marginTop: 10 }}>
                 <span>Actividades del Protocolo Preventivo *</span>
                 <textarea
                   name="rutina"
-                  rows={4}
+                  rows={5}
+                  defaultValue={text(editingVar, 'rutina')}
                   required
                   placeholder="Prueba funcionamiento inicial, limpieza integral externa e interna, verificación de descarga..."
                 />
@@ -1228,8 +1315,8 @@ export function CatalogsModule({
                 <button type="button" className="button button-secondary" onClick={() => setModalOpen(false)}>
                   Cancelar
                 </button>
-                <button type="submit" className="button button-primary">
-                  Guardar Protocolo
+                <button type="submit" className="button button-primary" disabled={busyVar}>
+                  {busyVar ? 'Guardando…' : editingVar ? 'Guardar Cambios' : 'Guardar Protocolo'}
                 </button>
               </footer>
             </form>
