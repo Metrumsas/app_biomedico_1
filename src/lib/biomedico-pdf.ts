@@ -623,6 +623,70 @@ export class BiomedicoPdf {
     this.y = top + 36
   }
 
+  /**
+   * Cuadrícula simétrica de 4 espacios fotográficos del mismo tamaño con marco limpio
+   * para la Sección 05 del Reporte de Servicio de Mantenimiento.
+   */
+  photoEvidenceGrid(photos: Array<LoadedPdfImage | null>) {
+    const cardH = 44
+    if (this.y + cardH + 6 > this.bottom) this.nextPage()
+
+    const cols = 4
+    const gap = 3.2
+    const cardW = (this.width - gap * (cols - 1)) / cols
+    const topY = this.y + 1
+
+    for (let i = 0; i < cols; i++) {
+      const cx = this.left + i * (cardW + gap)
+      const img = photos[i] ?? null
+
+      // Marco exterior de cada foto con el mismo tamaño exacto
+      this.pdf.setFillColor(...palette.softGray)
+      this.pdf.setDrawColor(...palette.cardBorder)
+      this.pdf.roundedRect(cx, topY, cardW, cardH, 2, 2, 'FD')
+
+      // Encabezado del marco
+      this.font(6.5, true, palette.navy)
+      this.pdf.text(`FOTOGRAFÍA ${i + 1}`, cx + cardW / 2, topY + 4.5, { align: 'center' })
+
+      // Contenedor interno blanco de la imagen
+      const innerX = cx + 2.2
+      const innerY = topY + 6.2
+      const innerW = cardW - 4.4
+      const innerH = cardH - 8.4
+
+      this.pdf.setFillColor(255, 255, 255)
+      this.pdf.setDrawColor(...palette.line)
+      this.pdf.roundedRect(innerX, innerY, innerW, innerH, 1.5, 1.5, 'FD')
+
+      if (img) {
+        try {
+          const imgRatio = img.width / Math.max(1, img.height)
+          const boxRatio = innerW / innerH
+          let drawW = innerW - 1.6
+          let drawH = innerH - 1.6
+          if (imgRatio > boxRatio) {
+            drawH = drawW / imgRatio
+          } else {
+            drawW = drawH * imgRatio
+          }
+          const drawX = innerX + (innerW - drawW) / 2
+          const drawY = innerY + (innerH - drawH) / 2
+          this.pdf.addImage(img.dataUrl, img.format, drawX, drawY, drawW, drawH)
+        } catch {
+          this.font(6.2, false, palette.muted)
+          this.pdf.text('Imagen no disponible', cx + cardW / 2, innerY + innerH / 2, { align: 'center' })
+        }
+      } else {
+        this.font(6.2, false, palette.muted)
+        this.pdf.text('Espacio sin', cx + cardW / 2, innerY + innerH / 2 - 1, { align: 'center' })
+        this.pdf.text('fotografía', cx + cardW / 2, innerY + innerH / 2 + 2.5, { align: 'center' })
+      }
+    }
+
+    this.y = topY + cardH + 4
+  }
+
   save(filename: string) {
     const pages = this.pdf.getNumberOfPages()
     for (let page = 1; page <= pages; page++) {
@@ -749,9 +813,17 @@ export async function generarHojaVidaPdf(
 
 export async function generarReporteMantenimientoPdf(reporte: DataRow) {
   const num = text(reporte, 'numero_reporte') || 'REP-001'
-  const logoImg = await fetchImageForPdf('/gfr-logo-horizontal.png')
+  const rawPhotos = Array.isArray(reporte.registro_fotografico_urls)
+    ? (reporte.registro_fotografico_urls as unknown[]).map(u => String(u || '')).filter(Boolean).slice(0, 4)
+    : []
+
+  const [logoImg, ...loadedPhotos] = await Promise.all([
+    fetchImageForPdf('/gfr-logo-horizontal.png'),
+    ...rawPhotos.map(u => fetchImageForPdf(u)),
+  ])
+
   const doc = new BiomedicoPdf(
-    `REPORTE DE SERVICIO DE MANTENIMIENTO · ${num}`,
+    `REPORTE DE SERVICIO DE MANTENIMIENTO - ${num}`,
     `Mantenimiento ${text(reporte, 'tipo_mantenimiento')}`,
     num,
     logoImg,
@@ -798,6 +870,15 @@ export async function generarReporteMantenimientoPdf(reporte: DataRow) {
     text(reporte, 'recibe_conforme_cargo') || text(reporte, 'servicio'),
     text(reporte, 'firma_recibe_data_url'),
   )
+
+  // SECCIÓN 05: Registro Fotográfico de la Intervención (4 marcos simétricos del mismo tamaño)
+  doc.section('Registro Fotográfico de la Intervención (4 Vistas de Referencia)')
+  doc.photoEvidenceGrid([
+    loadedPhotos[0] ?? null,
+    loadedPhotos[1] ?? null,
+    loadedPhotos[2] ?? null,
+    loadedPhotos[3] ?? null,
+  ])
 
   doc.save(`Reporte-${num}.pdf`)
 }

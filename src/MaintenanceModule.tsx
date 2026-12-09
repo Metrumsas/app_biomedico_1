@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import {
+  Camera,
   Download,
   FileText,
   Plus,
   Trash2,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react'
@@ -17,13 +19,28 @@ import {
   extractSedesList,
   saveRecord,
   text,
+  uploadBiomedicoFile,
 } from './lib/dashboard-data'
 import type { DashboardData, DataRow } from './lib/dashboard-data'
 import { generarReporteMantenimientoPdf } from './lib/biomedico-pdf'
 import { calcularProximoMantenimiento } from './lib/metrology-engine'
 import { errorMessage } from './lib/portal-api'
 import type { Profile } from './lib/portal-api'
+import { ImageLightboxModal } from './lib/ImageLightbox'
+import type { LightboxImage } from './lib/ImageLightbox'
 import SignaturePad from './SignaturePad'
+
+type ReportPhotoSlot = {
+  file: File | null
+  previewUrl: string
+}
+
+const EMPTY_PHOTO_SLOTS = (): ReportPhotoSlot[] => [
+  { file: null, previewUrl: '' },
+  { file: null, previewUrl: '' },
+  { file: null, previewUrl: '' },
+  { file: null, previewUrl: '' },
+]
 
 export default function MaintenanceModule({
   data,
@@ -66,6 +83,8 @@ export default function MaintenanceModule({
   const [rutina, setRutina] = useState('')
   const [firmaEjecuta, setFirmaEjecuta] = useState(user.firma_data_url || '')
   const [firmaRecibe, setFirmaRecibe] = useState('')
+  const [photoSlots, setPhotoSlots] = useState<ReportPhotoSlot[]>(EMPTY_PHOTO_SLOTS)
+  const [lightbox, setLightbox] = useState<LightboxImage | null>(null)
 
   const sedesList = extractSedesList(data)
 
@@ -137,8 +156,27 @@ export default function MaintenanceModule({
     }
   }
 
+  function handlePhotoSlotChange(index: number, file: File | null) {
+    if (!file) {
+      setPhotoSlots(prev =>
+        prev.map((slot, i) => (i === index ? { file: null, previewUrl: '' } : slot)),
+      )
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '')
+      setPhotoSlots(prev =>
+        prev.map((slot, i) => (i === index ? { file, previewUrl: dataUrl } : slot)),
+      )
+    }
+    reader.readAsDataURL(file)
+  }
+
   useEffect(() => {
     if (preselectedEquipo) {
+      setPhotoSlots(EMPTY_PHOTO_SLOTS())
+      setError('')
       fillFromEquipo(preselectedEquipo)
       setModalOpen(true)
       onClearPreselected()
@@ -191,6 +229,30 @@ export default function MaintenanceModule({
         throw new Error('Selecciona el Estado Final del Equipo.')
       }
 
+      const activePhotos = photoSlots.filter(s => Boolean(s.previewUrl || s.file))
+      if (activePhotos.length === 0) {
+        throw new Error('Debes adjuntar mínimo 1 fotografía de referencia en la sección de Registro Fotográfico.')
+      }
+
+      const uploadedPhotoUrls: string[] = []
+      for (let i = 0; i < photoSlots.length; i++) {
+        const slot = photoSlots[i]
+        if (!slot.previewUrl && !slot.file) continue
+        if (slot.file) {
+          try {
+            const url = await uploadBiomedicoFile(
+              `reportes_fotos/${codigoInterno || numeroReporte}`,
+              slot.file,
+            )
+            uploadedPhotoUrls.push(url)
+          } catch {
+            if (slot.previewUrl) uploadedPhotoUrls.push(slot.previewUrl)
+          }
+        } else if (slot.previewUrl) {
+          uploadedPhotoUrls.push(slot.previewUrl)
+        }
+      }
+
       const proximoFinal = resolverProximoMantenimiento(
         tipoMant,
         fechaEjecucion,
@@ -229,6 +291,7 @@ export default function MaintenanceModule({
         ejecutado_por_nombre: user.nombre_completo || user.correo,
         ejecutado_por_correo: user.correo,
         firma_ejecuta_data_url: firmaEjecuta,
+        registro_fotografico_urls: uploadedPhotoUrls,
       }
 
       const saved = await saveRecord('reportesMantenimiento', payload)
@@ -339,6 +402,11 @@ export default function MaintenanceModule({
             <button
               className="button button-primary"
               onClick={() => {
+                clearEquipoFields()
+                setTipoMantenimientoForm('')
+                setFechaEjecucion('')
+                setRutina('')
+                setPhotoSlots(EMPTY_PHOTO_SLOTS())
                 setError('')
                 setModalOpen(true)
               }}
@@ -781,6 +849,146 @@ export default function MaintenanceModule({
                 <textarea name="observaciones" rows={2} placeholder="Equipo queda operativo en condiciones normales..." />
               </label>
 
+              {/* SECCIÓN DE REGISTRO FOTOGRÁFICO DE LA INTERVENCIÓN (4 ESPACIOS, MÍNIMO 1 FOTO OBLIGATORIA) */}
+              <div
+                style={{
+                  marginTop: 14,
+                  padding: 16,
+                  borderRadius: 14,
+                  background: '#F8FAFC',
+                  border: '1px solid #CBD5E1',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div>
+                    <strong style={{ fontSize: 13.5, color: '#0A2540', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Camera size={16} color="#007DFC" /> Registro Fotográfico de la Intervención (Mínimo 1 foto obligatoria *)
+                    </strong>
+                    <span style={{ fontSize: 12, color: '#64748B' }}>
+                      Adjunta hasta 4 fotografías de referencia del mantenimiento ejecutado. Aparecerán ordenadas con el mismo tamaño y marco en la Sección 05 del PDF.
+                    </span>
+                  </div>
+                  <span
+                    style={{
+                      padding: '3px 10px',
+                      borderRadius: 99,
+                      background: photoSlots.some(s => Boolean(s.previewUrl)) ? '#DCFCE7' : '#FEF2F2',
+                      color: photoSlots.some(s => Boolean(s.previewUrl)) ? '#15803D' : '#B91C1C',
+                      border: photoSlots.some(s => Boolean(s.previewUrl)) ? '1px solid #86EFAC' : '1px solid #FECACA',
+                      fontWeight: 700,
+                      fontSize: 11.5,
+                    }}
+                  >
+                    {photoSlots.filter(s => Boolean(s.previewUrl)).length} / 4 fotografías cargadas
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
+                  {photoSlots.map((slot, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        borderRadius: 12,
+                        border: slot.previewUrl ? '1.5px solid #007DFC' : '1px dashed #94A3B8',
+                        background: '#FFFFFF',
+                        padding: 10,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        textAlign: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ fontSize: 11, fontWeight: 800, color: '#0A2540' }}>
+                        Fotografía {idx + 1} {idx === 0 ? '*' : '(Opcional)'}
+                      </span>
+
+                      {slot.previewUrl ? (
+                        <img
+                          src={slot.previewUrl}
+                          alt={`Evidencia ${idx + 1}`}
+                          title="Haz clic para ver la fotografía completa"
+                          onClick={() =>
+                            setLightbox({
+                              src: slot.previewUrl,
+                              title: `Evidencia Fotográfica ${idx + 1} · ${equipoNombre || 'Mantenimiento'}`,
+                              subtitle: `${codigoInterno || ''} · ${sede} · ${servicio}`,
+                            })
+                          }
+                          style={{
+                            width: '100%',
+                            height: 115,
+                            objectFit: 'cover',
+                            borderRadius: 8,
+                            border: '1px solid #CBD5E1',
+                            cursor: 'zoom-in',
+                            background: '#F8FAFC',
+                          }}
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width: '100%',
+                            height: 115,
+                            borderRadius: 8,
+                            background: '#F1F5F9',
+                            border: '1px solid #E2E8F0',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: '#64748B',
+                            fontSize: 11,
+                            padding: 8,
+                            gap: 4,
+                          }}
+                        >
+                          <Camera size={18} color="#94A3B8" />
+                          <span>{idx === 0 ? 'Obligatoria *' : 'Disponible'}</span>
+                        </div>
+                      )}
+
+                      <div style={{ display: 'flex', gap: 6, width: '100%' }}>
+                        <label
+                          className="button button-secondary"
+                          style={{
+                            flex: 1,
+                            minHeight: 30,
+                            padding: '4px 8px',
+                            fontSize: 11.5,
+                            cursor: 'pointer',
+                            margin: 0,
+                          }}
+                        >
+                          <Upload size={13} /> {slot.previewUrl ? 'Cambiar' : 'Subir foto'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            hidden
+                            onChange={e => handlePhotoSlotChange(idx, e.target.files?.[0] ?? null)}
+                          />
+                        </label>
+                        {slot.previewUrl && (
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            title="Quitar fotografía"
+                            style={{ minHeight: 30, padding: '4px 8px', color: '#B91C1C' }}
+                            onClick={() => handlePhotoSlotChange(idx, null)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginTop: 12 }}>
                 <div>
                   <label className="form-field">
@@ -818,6 +1026,8 @@ export default function MaintenanceModule({
           </div>
         </div>
       )}
+
+      <ImageLightboxModal image={lightbox} onClose={() => setLightbox(null)} />
     </div>
   )
 }
