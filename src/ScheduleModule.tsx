@@ -101,6 +101,7 @@ export default function ScheduleModule({
   const [calMonth, setCalMonth] = useState(() => new Date().toISOString().slice(0, 7))
   const [selectedDay, setSelectedDay] = useState<string | null>(null)
   const [showAllQueue, setShowAllQueue] = useState<boolean>(false)
+  const [showAllStatusQueue, setShowAllStatusQueue] = useState<boolean>(false)
 
   const sedesList = extractSedesList(data)
   const todayStr = new Date().toISOString().slice(0, 10)
@@ -191,6 +192,45 @@ export default function ScheduleModule({
 
   // Límite de 10 equipos para el Bloque 2 con opción de "Cargar todos"
   const visibleQueue = showAllQueue ? evaluatedQueue : evaluatedQueue.slice(0, 10)
+
+  // ---------------------------------------------------------------------------
+  // BLOQUE 2B: Prioridades por Estado Final del Equipo (Requiere correctivo,
+  // Equipo no encontrado, Fuera de servicio, etc. Excluye Normal funcionamiento y Sugerencia de baja)
+  // ---------------------------------------------------------------------------
+  const statusPriorityItems = activos
+    .filter(matchesSearch)
+    .filter(eq => {
+      const ef = text(eq, 'estado_funcionamiento').trim()
+      if (!ef) return false
+      const lower = ef.toLowerCase()
+      return lower !== 'normal funcionamiento' && lower !== 'sugerencia de baja'
+    })
+    .map(eq => {
+      const eqId = text(eq, 'id')
+      const eqCode = text(eq, 'codigo_interno')
+      const eqReportes = data.reportesMantenimiento.rows
+        .filter(r => text(r, 'inventario_id') === eqId || text(r, 'codigo_interno') === eqCode)
+        .sort((a, b) => {
+          const fa = text(a, 'fecha_ejecucion') || text(a, 'creado_en')
+          const fb = text(b, 'fecha_ejecucion') || text(b, 'creado_en')
+          return fb.localeCompare(fa)
+        })
+      const ultimoReporte = eqReportes[0] ?? null
+      const observacionesJustificacion = ultimoReporte
+        ? text(ultimoReporte, 'observaciones') || text(ultimoReporte, 'diagnostico_fallas') || 'Sin observación registrada en el reporte'
+        : 'Estado asignado en el inventario (sin reporte asociado aún)'
+
+      return {
+        eq,
+        estadoFinal: text(eq, 'estado_funcionamiento').trim(),
+        ultimoReporte,
+        observacionesJustificacion,
+      }
+    })
+
+  const visibleStatusQueue = showAllStatusQueue
+    ? statusPriorityItems
+    : statusPriorityItems.slice(0, 10)
 
   // ---------------------------------------------------------------------------
   // BLOQUE 3: Cronograma Anual por Meses
@@ -748,6 +788,152 @@ export default function ScheduleModule({
               ) : (
                 <>
                   <ChevronDown size={15} /> Cargar todos los {evaluatedQueue.length} equipos en cola
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* BLOQUE 2B: PRIORIDADES SEGÚN EL ESTADO FINAL DEL EQUIPO Y JUSTIFICACIÓN TÉCNICA */}
+      <section className="panel records-panel">
+        <div
+          className="records-toolbar"
+          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}
+        >
+          <div>
+            <h2>
+              Prioridades por Estado Operativo del Equipo (Mostrando {visibleStatusQueue.length} de {statusPriorityItems.length})
+            </h2>
+            <p>
+              Equipos con estado final pendiente de atención (Requiere correctivo, Equipo no encontrado, Fuera de servicio) y la justificación registrada por el técnico en Observaciones y Recomendaciones.
+            </p>
+          </div>
+          {statusPriorityItems.length > 10 && (
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => setShowAllStatusQueue(prev => !prev)}
+            >
+              {showAllStatusQueue ? (
+                <>
+                  <ChevronUp size={15} /> Mostrar solo los primeros 10
+                </>
+              ) : (
+                <>
+                  <ChevronDown size={15} /> Cargar todos ({statusPriorityItems.length} equipos)
+                </>
+              )}
+            </button>
+          )}
+        </div>
+
+        <div className="table-scroll">
+          <table className="records-table">
+            <thead>
+              <tr>
+                <th>Estado Final del Equipo</th>
+                <th>Código / Activo</th>
+                <th>Equipo Biomédico</th>
+                <th>Sede / Servicio</th>
+                <th>Observaciones y Recomendaciones (Justificación Técnica)</th>
+                <th>Último Reporte</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleStatusQueue.map(({ eq, estadoFinal, ultimoReporte, observacionesJustificacion }) => {
+                const isFueraServicio = estadoFinal.toLowerCase().includes('fuera')
+                return (
+                  <tr key={text(eq, 'id')}>
+                    <td>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '3px 9px',
+                          borderRadius: 99,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: isFueraServicio ? '#FEE2E2' : '#FEF3C7',
+                          color: isFueraServicio ? '#B91C1C' : '#B45309',
+                        }}
+                      >
+                        ● {estadoFinal}
+                      </span>
+                    </td>
+                    <td>
+                      <strong style={{ color: '#007DFC' }}>{text(eq, 'codigo_interno')}</strong>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        Inv: {text(eq, 'codigo_inventario') || 'No registra'}
+                      </div>
+                    </td>
+                    <td>
+                      <strong>{text(eq, 'nombre')}</strong>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        {text(eq, 'marca')} · {text(eq, 'modelo')} · S/N: {text(eq, 'serie')}
+                      </div>
+                    </td>
+                    <td>
+                      <strong>{text(eq, 'sede')}</strong>
+                      <div style={{ fontSize: 11.5, color: '#475569' }}>{text(eq, 'servicio')}</div>
+                    </td>
+                    <td style={{ maxWidth: 340 }}>
+                      <div style={{ fontSize: 12, color: '#0A2540', fontWeight: 600, lineHeight: 1.4 }}>
+                        {observacionesJustificacion}
+                      </div>
+                    </td>
+                    <td>
+                      {ultimoReporte ? (
+                        <div>
+                          <strong>#{text(ultimoReporte, 'numero_reporte')}</strong>
+                          <div style={{ fontSize: 11, color: '#64748b' }}>
+                            {dateLabel(text(ultimoReporte, 'fecha_ejecucion'))} · {text(ultimoReporte, 'ejecutado_por_nombre')}
+                          </div>
+                        </div>
+                      ) : (
+                        <span style={{ fontSize: 11.5, color: '#64748b' }}>Sin reporte previo</span>
+                      )}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        style={{ minHeight: 28, padding: '3px 10px', fontSize: 12 }}
+                        onClick={() => onQuickMaintenance(eq)}
+                      >
+                        <Wrench size={13} /> Atender
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {statusPriorityItems.length === 0 && (
+          <div className="empty-state">
+            <Calendar size={22} />
+            <strong>No hay equipos pendientes por estado operativo (Requiere correctivo / No encontrado / Fuera de servicio)</strong>
+          </div>
+        )}
+
+        {statusPriorityItems.length > 10 && (
+          <div style={{ padding: '12px 16px', borderTop: '1px solid #e2e8f0', textAlign: 'center' }}>
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => setShowAllStatusQueue(prev => !prev)}
+            >
+              {showAllStatusQueue ? (
+                <>
+                  <ChevronUp size={15} /> Contraer a los primeros 10 equipos
+                </>
+              ) : (
+                <>
+                  <ChevronDown size={15} /> Cargar todos ({statusPriorityItems.length} equipos)
                 </>
               )}
             </button>
