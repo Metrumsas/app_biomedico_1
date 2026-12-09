@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   AlertTriangle,
   BookOpen,
-  CalendarClock,
   CalendarDays,
   ClipboardList,
   FileText,
@@ -49,7 +48,6 @@ const modules = [
   { id: 'calibracion', label: 'Calibración', icon: Gauge, superAdminOnly: false },
   { id: 'solicitudes', label: 'Solicitudes', icon: AlertTriangle, superAdminOnly: false },
   { id: 'inactivos', label: 'Inactivos', icon: PowerOff, superAdminOnly: false },
-  { id: 'proximos', label: 'Próximos', icon: CalendarClock, superAdminOnly: false },
   { id: 'repuestos', label: 'Repuestos', icon: ClipboardList, superAdminOnly: false },
   { id: 'trazabilidades', label: 'Trazabilidades', icon: ShieldCheck, superAdminOnly: false },
   { id: 'variables', label: 'Variables metrológicas', icon: Gauge, superAdminOnly: false },
@@ -64,6 +62,7 @@ type ModuleId = (typeof modules)[number]['id']
 const pathFor = (id: ModuleId) => (id === 'dashboard' ? '/dashboard' : `/dashboard/${id}`)
 
 function resolveInitialModule(): ModuleId {
+  if (window.location.pathname === '/dashboard/proximos') return 'cronograma'
   const found = modules.find(m => pathFor(m.id) === window.location.pathname)
   return found ? found.id : 'dashboard'
 }
@@ -287,19 +286,6 @@ export default function App({
           <div style={{ display: active === 'cronograma' ? 'block' : 'none' }}>
             <ScheduleModule
               data={data}
-              mode="cronograma"
-              query={query}
-              onQuickMaintenance={eq => {
-                setPreselectedEquipo(eq)
-                selectModule('mantenimiento')
-              }}
-            />
-          </div>
-
-          <div style={{ display: active === 'proximos' ? 'block' : 'none' }}>
-            <ScheduleModule
-              data={data}
-              mode="proximos"
               query={query}
               onQuickMaintenance={eq => {
                 setPreselectedEquipo(eq)
