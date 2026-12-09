@@ -894,6 +894,9 @@ export function CatalogsModule({
   onRefresh: () => void
 }) {
   const [modalOpen, setModalOpen] = useState(false)
+  const [editingVar, setEditingVar] = useState<DataRow | null>(null)
+  const [busyVar, setBusyVar] = useState(false)
+  const [errorVar, setErrorVar] = useState('')
   const q = query.trim().toLowerCase()
 
   if (mode === 'variables') {
@@ -901,37 +904,81 @@ export function CatalogsModule({
       v => !q || text(v, 'variable').toLowerCase().includes(q) || text(v, 'rango_calibracion').toLowerCase().includes(q),
     )
 
-    async function handleAddVar(e: React.FormEvent<HTMLFormElement>) {
+    function openNewVar() {
+      setEditingVar(null)
+      setErrorVar('')
+      setModalOpen(true)
+    }
+
+    function openEditVar(v: DataRow) {
+      setEditingVar(v)
+      setErrorVar('')
+      setModalOpen(true)
+    }
+
+    async function handleSaveVar(e: React.FormEvent<HTMLFormElement>) {
       e.preventDefault()
       const form = new FormData(e.currentTarget)
-      const ptsRaw = String(form.get('puntos_calibracion') ?? '60, 100, 150')
-      const pts = ptsRaw
-        .split(/[,-\s]+/)
-        .map(x => Number(x.trim()))
-        .filter(x => Number.isFinite(x))
-      await saveRecord('variablesMetrologicas', {
-        variable: String(form.get('variable') ?? ''),
-        unidad: String(form.get('unidad') ?? ''),
-        rango_medicion: String(form.get('rango_medicion') ?? ''),
-        rango_calibracion: String(form.get('rango_calibracion') ?? ''),
-        mep: Number(form.get('mep') ?? 1.0),
-        division_escala: Number(form.get('division_escala') ?? 0.1),
-        puntos_calibracion: pts,
-      })
-      setModalOpen(false)
-      onRefresh()
+      setBusyVar(true)
+      setErrorVar('')
+      try {
+        const ptsRaw = String(form.get('puntos_calibracion') ?? '')
+        const pts = ptsRaw
+          .split(/[,;\s]+/)
+          .map(x => Number(x.trim()))
+          .filter(x => Number.isFinite(x))
+
+        if (pts.length === 0) {
+          throw new Error('Ingresa al menos un punto nominal numérico de calibración (ej. 60, 100, 150).')
+        }
+
+        await saveRecord(
+          'variablesMetrologicas',
+          {
+            variable: String(form.get('variable') ?? '').trim(),
+            unidad: String(form.get('unidad') ?? '').trim(),
+            rango_medicion: String(form.get('rango_medicion') ?? '').trim(),
+            rango_calibracion: String(form.get('rango_calibracion') ?? '').trim(),
+            mep: Number(form.get('mep') ?? 0),
+            division_escala: Number(form.get('division_escala') ?? 0),
+            puntos_calibracion: pts,
+          },
+          editingVar ? text(editingVar, 'id') : undefined,
+        )
+        setModalOpen(false)
+        setEditingVar(null)
+        onRefresh()
+      } catch (err) {
+        setErrorVar(errorMessage(err))
+      } finally {
+        setBusyVar(false)
+      }
     }
+
+    async function handleDeleteVar(v: DataRow) {
+      if (!window.confirm(`¿Eliminar la variable metrológica "${text(v, 'variable')}"?`)) return
+      try {
+        await deleteRecord('variablesMetrologicas', text(v, 'id'))
+        onRefresh()
+      } catch (err) {
+        alert(errorMessage(err))
+      }
+    }
+
+    const defaultPts = editingVar && Array.isArray(editingVar.puntos_calibracion)
+      ? editingVar.puntos_calibracion.join(', ')
+      : ''
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-        <section className="panel" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <section className="panel" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 17 }}>Variables Metrológicas ({rows.length})</h2>
             <p style={{ margin: '3px 0 0', color: '#64748b', fontSize: 12.5 }}>
               Catálogo estandarizado de rangos de medición, rangos de calibración, Error Máximo Permitido (MEP), división de escala y puntos nominales.
             </p>
           </div>
-          <button className="button button-primary" onClick={() => setModalOpen(true)}>
+          <button className="button button-primary" onClick={openNewVar}>
             <Plus size={15} /> Nueva Variable Metrológica
           </button>
         </section>
@@ -942,11 +989,13 @@ export function CatalogsModule({
               <thead>
                 <tr>
                   <th>Variable</th>
+                  <th>Unidad</th>
                   <th>Rango de Medición</th>
                   <th>Rango de Calibración</th>
                   <th>MEP (±)</th>
                   <th>División de Escala</th>
                   <th>Puntos de Calibración</th>
+                  <th>Acciones</th>
                 </tr>
               </thead>
               <tbody>
@@ -955,11 +1004,34 @@ export function CatalogsModule({
                   return (
                     <tr key={text(v, 'id')}>
                       <td><strong>{text(v, 'variable')}</strong></td>
+                      <td>{text(v, 'unidad') || '-'}</td>
                       <td>{text(v, 'rango_medicion')}</td>
                       <td>{text(v, 'rango_calibracion')}</td>
                       <td><strong>{Number(v.mep).toFixed(2)}</strong></td>
                       <td>{Number(v.division_escala).toFixed(2)}</td>
                       <td>{pts}</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            title="Editar variable metrológica"
+                            style={{ minHeight: 28, padding: '3px 9px', fontSize: 11.5 }}
+                            onClick={() => openEditVar(v)}
+                          >
+                            <Pencil size={13} /> Editar
+                          </button>
+                          <button
+                            type="button"
+                            className="button button-secondary"
+                            title="Eliminar variable metrológica"
+                            style={{ minHeight: 28, padding: '3px 8px', fontSize: 11.5, color: '#B91C1C' }}
+                            onClick={() => void handleDeleteVar(v)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   )
                 })}
@@ -970,50 +1042,101 @@ export function CatalogsModule({
 
         {modalOpen && (
           <div className="record-dialog-backdrop" role="dialog" aria-modal="true">
-            <div className="record-dialog" style={{ maxWidth: 580, width: '95%' }}>
+            <div className="record-dialog" style={{ maxWidth: 600, width: '95%' }}>
               <header className="record-dialog-header">
-                <h2>Agregar Variable Metrológica</h2>
+                <div>
+                  <h2>
+                    {editingVar
+                      ? `Editar Variable Metrológica · ${text(editingVar, 'variable')}`
+                      : 'Agregar Nueva Variable Metrológica'}
+                  </h2>
+                  <p>Define los rangos, tolerancia MEP, resolución y puntos nominales de calibración.</p>
+                </div>
                 <button type="button" className="icon-button" onClick={() => setModalOpen(false)}>
                   <X size={18} />
                 </button>
               </header>
-              <form onSubmit={handleAddVar} className="record-dialog-body">
+              <form
+                key={editingVar ? text(editingVar, 'id') : 'new-var'}
+                onSubmit={handleSaveVar}
+                className="record-dialog-body"
+              >
+                {errorVar && <div className="portal-error" style={{ marginBottom: 12 }}>{errorVar}</div>}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <label className="form-field">
-                    <span>Variable (Equipo y Unidad) *</span>
-                    <input name="variable" required placeholder="Ej. Bascula digital Kg" />
+                    <span>Variable (Equipo y Parámetro) *</span>
+                    <input
+                      name="variable"
+                      defaultValue={text(editingVar, 'variable')}
+                      required
+                      placeholder="Ej. Bascula digital Kg"
+                    />
                   </label>
                   <label className="form-field">
-                    <span>Unidad</span>
-                    <input name="unidad" placeholder="Ej. Kg, mmHg, BPM..." />
+                    <span>Unidad de Medida *</span>
+                    <input
+                      name="unidad"
+                      defaultValue={text(editingVar, 'unidad')}
+                      required
+                      placeholder="Ej. Kg, mmHg, BPM, °C..."
+                    />
                   </label>
                   <label className="form-field">
                     <span>Rango de Medición *</span>
-                    <input name="rango_medicion" required placeholder="Ej. 0 a 180" />
+                    <input
+                      name="rango_medicion"
+                      defaultValue={text(editingVar, 'rango_medicion')}
+                      required
+                      placeholder="Ej. 0 a 180"
+                    />
                   </label>
                   <label className="form-field">
                     <span>Rango de Calibración *</span>
-                    <input name="rango_calibracion" required placeholder="Ej. 20 a 150" />
+                    <input
+                      name="rango_calibracion"
+                      defaultValue={text(editingVar, 'rango_calibracion')}
+                      required
+                      placeholder="Ej. 20 a 150"
+                    />
                   </label>
                   <label className="form-field">
-                    <span>MEP (Error Máximo Permitido) *</span>
-                    <input type="number" step="0.01" name="mep" defaultValue={2.0} required />
+                    <span>MEP (Error Máximo Permitido ±) *</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      name="mep"
+                      defaultValue={editingVar ? text(editingVar, 'mep') : ''}
+                      placeholder="Ej. 2.0"
+                      required
+                    />
                   </label>
                   <label className="form-field">
-                    <span>División de Escala *</span>
-                    <input type="number" step="0.01" name="division_escala" defaultValue={0.1} required />
+                    <span>División de Escala (Resolución) *</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      name="division_escala"
+                      defaultValue={editingVar ? text(editingVar, 'division_escala') : ''}
+                      placeholder="Ej. 0.1"
+                      required
+                    />
                   </label>
                 </div>
                 <label className="form-field" style={{ marginTop: 10 }}>
                   <span>Puntos Nominales de Calibración (Separados por coma) *</span>
-                  <input name="puntos_calibracion" defaultValue="60, 100, 150" required />
+                  <input
+                    name="puntos_calibracion"
+                    defaultValue={defaultPts}
+                    placeholder="Ej. 60, 100, 150"
+                    required
+                  />
                 </label>
                 <footer className="record-dialog-footer" style={{ marginTop: 14 }}>
                   <button type="button" className="button button-secondary" onClick={() => setModalOpen(false)}>
                     Cancelar
                   </button>
-                  <button type="submit" className="button button-primary">
-                    Guardar Variable
+                  <button type="submit" className="button button-primary" disabled={busyVar}>
+                    {busyVar ? 'Guardando…' : editingVar ? 'Guardar Cambios' : 'Guardar Variable'}
                   </button>
                 </footer>
               </form>
