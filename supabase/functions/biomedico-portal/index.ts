@@ -4,7 +4,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
 import nodemailer from 'npm:nodemailer@6.9.16'
 
 const SUPERADMIN_EMAIL = 'jonathan@metrumsas.com'
-const DEFAULT_APP_URL = 'https://app-biomedico-1.vercel.app'
+const DEFAULT_APP_URL = 'https://biomedico.gfr.com.co'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',

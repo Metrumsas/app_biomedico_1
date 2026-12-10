@@ -715,7 +715,7 @@ export async function generarHojaVidaPdf(
   const nombreEquipo = text(equipo, 'nombre') || 'EQUIPO BIOMÉDICO'
   const fotoUrl = text(equipo, 'imagen_url')
   const qrUrl = qrImageUrl(codigo, 320)
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app-biomedico-1.vercel.app'
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://biomedico.gfr.com.co'
   const publicQrUrl = `${origin}/equipo-qr?codigo=${encodeURIComponent(codigo)}`
 
   const [logoImg, photoImg, qrImg] = await Promise.all([
