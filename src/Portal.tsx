@@ -311,6 +311,8 @@ export default function Portal() {
             navigate={navigate}
             onSignOut={signOut}
             onProfileCompleted={updated => {
+              setRecovery(false)
+              setUrlOtp({})
               setProfile(updated)
               navigate('/dashboard')
             }}
@@ -402,6 +404,8 @@ export default function Portal() {
           navigate={navigate}
           onSignOut={signOut}
           onProfileCompleted={updated => {
+            setRecovery(false)
+            setUrlOtp({})
             setProfile(updated)
             navigate('/dashboard')
           }}
