@@ -240,14 +240,29 @@ Deno.serve(async req => {
       const nombre = String(body.nombre_completo ?? correo).trim()
       if (!correo) return jsonResponse({ error: 'Correo requerido.' }, 400)
 
-      // Sincronizar bloqueo en Supabase Auth y generar link de recuperación
       const { data: profile } = await adminClient
         .from('perfiles')
-        .select('id, nombre_completo, correo, bloqueado, intentos_fallidos')
+        .select('id, nombre_completo, correo, bloqueado, intentos_fallidos, perfil_completo')
         .eq('correo', correo)
         .maybeSingle()
 
-      const recoveryUrl = `${appUrl}/recuperar-contrasena?correo=${encodeURIComponent(correo)}`
+      // Generar enlace directo con token_hash para que al hacer clic en el correo de bloqueo
+      // el usuario entre directamente al formulario de "Definir nueva contraseña" sin pasos intermedios.
+      const isPendingActivation = profile?.perfil_completo === false && correo !== SUPERADMIN_EMAIL
+      const targetPath = isPendingActivation ? '/activar-cuenta' : '/restablecer-contrasena'
+      const redirectUrl = `${appUrl}${targetPath}`
+
+      const { data: linkData } = await adminClient.auth.admin.generateLink({
+        type: 'recovery',
+        email: correo,
+        options: { redirectTo: redirectUrl },
+      })
+
+      const tokenHash = linkData?.properties?.hashed_token
+      const recoveryUrl = tokenHash
+        ? `${appUrl}${targetPath}?token_hash=${encodeURIComponent(tokenHash)}&type=recovery`
+        : linkData?.properties?.action_link || `${appUrl}/recuperar-contrasena?correo=${encodeURIComponent(correo)}`
+
       const fechaStr = new Date().toLocaleString('es-CO', {
         timeZone: 'America/Bogota',
         dateStyle: 'long',
@@ -262,9 +277,9 @@ Deno.serve(async req => {
         bodyHtml: `
           <p>Detectamos <strong>3 intentos fallidos consecutivos</strong> al ingresar la contraseña de tu cuenta (<strong>${escapeHtml(correo)}</strong>) el <strong>${escapeHtml(fechaStr)}</strong>.</p>
           <p>Por protocolo de seguridad de la plataforma de Ingeniería Biomédica de <strong>González Flórez · Radiología Especializada</strong>, el acceso ha sido <strong>bloqueado temporalmente</strong> para proteger tu información y tu firma digital.</p>
-          <p>Para desbloquear tu cuenta e ingresar nuevamente, debes restablecer tu contraseña desde el siguiente botón:</p>
+          <p>Haz clic en el siguiente botón para abrir directamente el formulario de restauración de contraseña y desbloquear tu cuenta de inmediato:</p>
         `,
-        ctaLabel: 'RESTABLECER CONTRASEÑA Y DESBLOQUEAR CUENTA',
+        ctaLabel: 'DEFINIR NUEVA CONTRASEÑA Y DESBLOQUEAR CUENTA',
         ctaUrl: recoveryUrl,
         footerNote:
           '<strong>Importante:</strong> Al definir tu nueva contraseña segura (mínimo 10 caracteres, mayúscula, minúscula, número y símbolo), tu cuenta quedará desbloqueada de inmediato.',

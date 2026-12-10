@@ -45,8 +45,12 @@ function otpFromUrl(): UrlOtpState {
   const params = new URLSearchParams(window.location.search)
   const hash = new URLSearchParams(window.location.hash.slice(1))
   const urlType = params.get('type') || hash.get('type')
-  const isRecoveryPath = pathname === '/restablecer-contrasena' || urlType === 'recovery'
+  const hasAccessToken = Boolean(hash.get('access_token') || params.get('code'))
   const isInvitePath = pathname === '/activar-cuenta' || urlType === 'invite'
+  const isRecoveryPath =
+    pathname === '/restablecer-contrasena' ||
+    urlType === 'recovery' ||
+    (hasAccessToken && !isInvitePath)
 
   if (!isRecoveryPath && !isInvitePath) return {}
 
@@ -66,19 +70,28 @@ function otpFromUrl(): UrlOtpState {
   }
 
   const token = params.get('token_hash') || hash.get('token_hash')
-  if (token && (urlType === 'invite' || urlType === 'recovery') && !otpVerifiedTokens.has(token)) {
+  const effectiveKind: 'invite' | 'recovery' = isInvitePath ? 'invite' : 'recovery'
+
+  if (token && !otpVerifiedTokens.has(token)) {
     return {
-      kind: urlType,
+      kind: effectiveKind,
       token,
       info:
-        urlType === 'invite'
+        effectiveKind === 'invite'
           ? 'Validando tu invitación oficial…'
           : 'Validando tu enlace de restauración de contraseña…',
-      isRecoveryUrl: urlType === 'recovery',
+      isRecoveryUrl: effectiveKind === 'recovery',
     }
   }
 
-  return isRecoveryPath ? { kind: 'recovery', isRecoveryUrl: true } : {}
+  return {
+    kind: effectiveKind,
+    info:
+      effectiveKind === 'invite'
+        ? 'Completa tus datos profesionales, firma digital y contraseña para activar tu cuenta.'
+        : 'Enlace verificado. Define tu nueva contraseña segura para desbloquear y recuperar tu cuenta.',
+    isRecoveryUrl: effectiveKind === 'recovery',
+  }
 }
 
 export default function Portal() {
@@ -105,21 +118,48 @@ export default function Portal() {
   useEffect(() => {
     const tokenHash = urlOtp.token
     const kind = urlOtp.kind
-    if (!supabase || !tokenHash || !kind || otpVerifiedTokens.has(tokenHash)) return
+    const sbClient = supabase
+    if (!sbClient || !tokenHash || !kind || otpVerifiedTokens.has(tokenHash)) return
     otpVerifiedTokens.add(tokenHash)
     const cleanPath = kind === 'invite' ? '/activar-cuenta' : '/restablecer-contrasena'
     window.history.replaceState({}, '', cleanPath)
-    void supabase.auth.verifyOtp({ type: kind, token_hash: tokenHash }).then(({ data, error }) => {
+    void sbClient.auth.verifyOtp({ type: kind, token_hash: tokenHash }).then(({ data, error }) => {
       if (error) {
+        // Si se envió type='recovery' hacia /activar-cuenta, reintentar con type='recovery'
+        if (kind === 'invite') {
+          void sbClient.auth.verifyOtp({ type: 'recovery', token_hash: tokenHash }).then(retry => {
+            if (retry.error) {
+              setUrlOtp({
+                kind,
+                error: invitationExpired,
+                isRecoveryUrl: false,
+              })
+              return
+            }
+            if (retry.data?.session) setSession(retry.data.session)
+            setPath('/activar-cuenta')
+            setUrlOtp({
+              kind: 'invite',
+              info: 'Invitación verificada. Completa tus datos profesionales, firma digital y contraseña para activar tu cuenta.',
+              isRecoveryUrl: false,
+            })
+          })
+          return
+        }
         setUrlOtp({
           kind,
-          error: kind === 'invite' ? invitationExpired : recoveryExpired,
+          error: recoveryExpired,
           isRecoveryUrl: kind === 'recovery',
         })
         return
       }
       if (data?.session) setSession(data.session)
-      if (kind === 'recovery') setRecovery(true)
+      if (kind === 'recovery') {
+        setRecovery(true)
+        setPath('/restablecer-contrasena')
+      } else {
+        setPath('/activar-cuenta')
+      }
       setUrlOtp({
         kind,
         info:
@@ -196,7 +236,11 @@ export default function Portal() {
     })
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      if (event === 'PASSWORD_RECOVERY') setRecovery(true)
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecovery(true)
+        window.history.replaceState({}, '', '/restablecer-contrasena')
+        setPath('/restablecer-contrasena')
+      }
       setSession(nextSession)
       // Actualizar en modo silencioso para no desmontar el Dashboard ni cerrar modales abiertos al cambiar de pestaña/ventana
       void loadProfile(nextSession, true)
@@ -283,6 +327,9 @@ export default function Portal() {
 
   const authView =
     privateRoute ||
+    recovery ||
+    urlOtp.kind === 'invite' ||
+    urlOtp.kind === 'recovery' ||
     path === '/iniciar-sesion' ||
     path === '/recuperar-contrasena' ||
     path === '/restablecer-contrasena' ||
@@ -332,8 +379,22 @@ export default function Portal() {
 
       {authView ? (
         <AuthForm
-          key={path}
-          path={privateRoute ? '/iniciar-sesion' : path}
+          key={
+            urlOtp.kind === 'invite'
+              ? '/activar-cuenta'
+              : recovery || urlOtp.kind === 'recovery'
+                ? '/restablecer-contrasena'
+                : path
+          }
+          path={
+            urlOtp.kind === 'invite'
+              ? '/activar-cuenta'
+              : recovery || urlOtp.kind === 'recovery'
+                ? '/restablecer-contrasena'
+                : privateRoute
+                  ? '/iniciar-sesion'
+                  : path
+          }
           session={session}
           profile={profile}
           authError={((path === '/activar-cuenta' || path === '/restablecer-contrasena') && urlOtp.error) || authError}
