@@ -855,8 +855,9 @@ Reportar de inmediato al área de Ingeniería Biomédica cualquier mensaje de er
 
       const redirectUrl = `${appUrl}/activar-cuenta`
 
-      // Intentar envío por SMTP corporativo personalizado si está configurado; de lo contrario usar Supabase Auth Invite
-      const { data: linkData, error: linkErr } = await adminClient.auth.admin.generateLink({
+      // Intentar generar link de 'invite'; si el correo ya existía en auth.users (ej. usuario recreado),
+      // usar 'recovery' hacia /activar-cuenta para obtener siempre user.id y hashed_token válido.
+      let linkRes = await adminClient.auth.admin.generateLink({
         type: 'invite',
         email,
         options: {
@@ -864,12 +865,43 @@ Reportar de inmediato al área de Ingeniería Biomédica cualquier mensaje de er
           redirectTo: redirectUrl,
         },
       })
+      let tokenType: 'invite' | 'recovery' = 'invite'
 
-      let invitedUserId: string | undefined = linkData?.user?.id
-      const tokenHash = linkData?.properties?.hashed_token
+      if (linkRes.error || !linkRes.data?.properties?.hashed_token) {
+        linkRes = await adminClient.auth.admin.generateLink({
+          type: 'recovery',
+          email,
+          options: { redirectTo: redirectUrl },
+        })
+        tokenType = 'recovery'
+      }
+
+      if (linkRes.error || !linkRes.data?.user?.id) {
+        throw new Error(
+          linkRes.error?.message || 'No fue posible generar el enlace seguro de activación para este correo.',
+        )
+      }
+
+      const invitedUserId = linkRes.data.user.id
+      const tokenHash = linkRes.data.properties?.hashed_token
       const activationUrl = tokenHash
-        ? `${appUrl}/activar-cuenta?token_hash=${encodeURIComponent(tokenHash)}&type=invite`
-        : linkData?.properties?.action_link || redirectUrl
+        ? `${appUrl}/activar-cuenta?token_hash=${encodeURIComponent(tokenHash)}&type=${tokenType}`
+        : linkRes.data.properties?.action_link || redirectUrl
+
+      // Guardar siempre primero en public.perfiles para que aparezca de inmediato en Usuarios y Roles
+      const { error: upsertErr } = await adminClient.from('perfiles').upsert({
+        id: invitedUserId,
+        correo: email,
+        nombre_completo: nombre,
+        rol,
+        cargo: rol === 'ti' ? 'TI' : 'Ingeniería Biomédica',
+        registro_invima: 'Pendiente de registro',
+        perfil_completo: false,
+        bloqueado: false,
+        motivo_bloqueo: null,
+        intentos_fallidos: 0,
+      })
+      if (upsertErr) throw upsertErr
 
       const htmlInvite = buildCorporateEmailShell({
         appUrl,
@@ -892,45 +924,11 @@ Reportar de inmediato al área de Ingeniería Biomédica cualquier mensaje de er
           'Este enlace de invitación es personal y de un solo uso. Si vence antes de que completes tu registro, solicita al administrador que lo reenvíe.',
       })
 
-      const sentBySmtp = await sendSmtpEmail(
+      await sendSmtpEmail(
         email,
         'González Flórez · Ingeniería Biomédica — Invitación para activar tu cuenta',
         htmlInvite,
       )
-
-      if (!sentBySmtp) {
-        if (linkErr && !invitedUserId) {
-          const { data: invited, error: inviteErr } = await adminClient.auth.admin.inviteUserByEmail(
-            email,
-            {
-              data: { nombre_completo: nombre, rol },
-              redirectTo: redirectUrl,
-            },
-          )
-          if (inviteErr) throw inviteErr
-          invitedUserId = invited.user?.id
-        } else {
-          // Si generateLink ya creó el usuario pero no hay SMTP propio, enviamos el correo nativo de Supabase
-          await adminClient.auth.admin.inviteUserByEmail(email, {
-            data: { nombre_completo: nombre, rol },
-            redirectTo: redirectUrl,
-          })
-        }
-      }
-
-      if (invitedUserId) {
-        await adminClient.from('perfiles').upsert({
-          id: invitedUserId,
-          correo: email,
-          nombre_completo: nombre,
-          rol,
-          cargo: rol === 'ti' ? 'TI' : 'Ingeniería Biomédica',
-          registro_invima: 'Pendiente de registro',
-          perfil_completo: false,
-          bloqueado: false,
-          intentos_fallidos: 0,
-        })
-      }
 
       return jsonResponse({ ok: true, user_id: invitedUserId, activation_url: activationUrl })
     }
